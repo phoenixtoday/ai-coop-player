@@ -11,6 +11,7 @@ Positions are in deck cells; x below the middle of the deck is the left side.
 from __future__ import annotations
 
 import math
+import re
 
 from ..capture import Frame
 from ..controls import Bindings
@@ -21,6 +22,27 @@ from .base import Eyes, View
 
 SHOTS = 3  # how many times a cannon fires before it needs loading again
 MANY_HOLES = 3
+
+ORDERS = [
+    "load", "load_left", "load_right", "shoot", "shoot_left", "shoot_right", "repair", "swat",
+    "fetch_ammo", "fetch_plank", "drop", "wait",
+]  # fmt: skip
+WORDS = [  # the first match wins. Some are what the speech recognizer makes of the word before.
+    ("load", r"\b(?:re)?load\b|\b(?:low|lowed|lowered|below|lode)\b.*\bcann?ons?\b"),
+    ("shoot", r"\b(?:shoot|fire|attack|kill|take out|deal with|get rid of)\b"),
+    ("repair", r"\b(?:repair|patch|fix)\b|\brepel the ship\b|\bplug the\b"),
+    ("swat", r"\b(?:swat|whack|smack)\b|\bhit (?:it|that|them|the)\b|\bget (?:it|them) off\b"),
+    ("fetch_ammo", r"\b(?:get|grab|bring|fetch)\b.*\b(?:ammo|cannon ?balls?)\b"),
+    ("fetch_plank", r"\b(?:get|grab|bring|fetch)\b.*\b(?:wood|planks?)\b"),
+    ("drop", r"\b(?:drop|put down) (?:it|that|the|what)\b"),
+    ("wait", r"\b(?:wait|hold on|stay there|stand still|don't move|stop moving)\b|\bweight\W*$"),
+]
+# These aren't orders: a question about the past, or something we should not do.
+NOT_ORDERS = re.compile(
+    r"^\W*(?:\w+\W+)?(?:why|what|who|when|where|how|did|do you|are|is|was|should)\b"
+    r"|\b(?:don't|do not|never|stop) (?!move|moving)\w+|\b(?:i'll|i will|i'm|let me|i can)\b",
+    re.I,
+)
 
 
 def legal_goals(facts: dict, middle: float) -> dict[str, str]:
@@ -94,6 +116,7 @@ class ShipAdapter:
 
     def __init__(self, layout: Layout, bindings: Bindings, eyes: Eyes) -> None:
         self.layout, self.bindings, self.eyes = layout, bindings, eyes
+        self.commander = eyes if hasattr(eyes, "situation") else None  # a LiveModel, or nobody
         self.middle = layout.size[0] / 2
         self._tracker: ColorTracker | None = None
         self.held: str | None = None
@@ -121,9 +144,9 @@ class ShipAdapter:
             "boarders": [p for p in spots.get("boarder", []) if self._on_deck(p)],
             "holes": sorted(c for c in holes if self.layout.is_floor(c)),
         }
-        if hasattr(self.eyes, "situation"):  # tell the model what it can't see
+        if self.commander:  # tell the model what it can't see
             guns = [f"{side_of(x, self.middle)} {facts['cannons'][x, y]}" for x, y in self.shots]
-            self.eyes.situation = {
+            self.commander.situation = {
                 "who": "second",
                 "held": self.held or "nothing",
                 "cannons": ", ".join(sorted(guns)),
@@ -202,6 +225,70 @@ class ShipAdapter:
             self.held, self.shots[cell] = None, SHOTS
         elif goal in ("repair", "drop"):
             self.held = None
+
+    orders = ORDERS
+
+    def understand(self, text: str) -> str | None:
+        text = text.replace("\u2019", "'")
+        if NOT_ORDERS.search(text):
+            return None
+        verb = next((v for v, words in WORDS if re.search(words, text, re.I)), None)
+        sides = set(re.findall(r"\b(left|right)\b", text.lower()))
+        return f"{verb}_{sides.pop()}" if verb in ("load", "shoot") and len(sides) == 1 else verb
+
+    def toward(self, order: str, view: View) -> str | None:
+        goals, held = view.goals, view.facts["held"]
+        if order in goals:
+            return order
+        verb, _, side = order.partition("_")
+        sides = [side] if side else ["left", "right"]
+        need = None
+        if verb == "shoot":
+            ready = [s for s in sides if f"shoot_{s}" in goals]
+            if ready:
+                return f"shoot_{ready[0]}"
+            if held == "plank" and on_side(view.facts["enemies"], sides[0], self.middle):
+                return "drop"
+            sides = [s for s in sides if on_side(view.facts["enemies"], s, self.middle)]
+            verb = "load"
+        if verb == "load":
+            for s in sides:
+                if f"load_{s}" in goals:
+                    return f"load_{s}"
+                guns = on_side(view.facts["cannons"], s, self.middle)
+                if any(view.facts["cannons"][c] == "empty" for c in guns):
+                    need = "ammo"
+        elif order == "repair" and view.facts["holes"]:
+            need = "plank"
+        elif order == "swat" and view.facts["boarders"]:
+            need = "nothing"  # with full hands, hitting does nothing
+        elif verb == "fetch" and held != side:
+            need = side
+        if need is None:
+            return None
+        if held is not None:
+            return "drop" if held != need else None
+        return f"fetch_{need}" if f"fetch_{need}" in goals else None
+
+    def describe(self, view: View) -> str:
+        f = view.facts
+        guns = sorted(f"{side_of(c[0], self.middle)} {s}" for c, s in f["cannons"].items())
+        return (
+            f"You hold {f['held'] or 'nothing'}. Cannons: {', '.join(guns)}. You know of "
+            f"{len(f['enemies'])} enemies at sea, {len(f['boarders'])} creatures aboard and "
+            f"{len(f['holes'])} holes in the deck."
+        )
+
+    def remarks(self, view: View) -> dict[str, list[str]]:
+        f, out = view.facts, {}
+        if len(f["holes"]) >= MANY_HOLES:
+            out["leaking"] = ["We're leaking badly!", "So many holes! I'll help patch them."]
+        if f["boarders"]:
+            out["boarders"] = ["Something climbed aboard!", "Hey, get off our ship!"]
+        for side in ("left", "right"):
+            if len(on_side(f["enemies"], side, self.middle)) >= 3:
+                out[f"crowd {side}"] = [f"Lots of them on the {side}!", f"Watch the {side} side!"]
+        return out
 
     def correct(self, holding: str) -> None:
         """Take the model's word for what's in our hands, when it's a clear answer."""

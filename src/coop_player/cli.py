@@ -62,7 +62,9 @@ def _feed(args):
 def _model(args, timeout: float = 8.0):
     from .brains.model import VisionModel
 
-    return VisionModel(args.url, args.model, timeout=timeout, allow_remote=args.allow_remote)
+    return VisionModel(
+        args.url, args.model, timeout, long_edge=args.size, allow_remote=args.allow_remote
+    )
 
 
 def _live(args, feed, briefing: str, timeout: float = 8.0):
@@ -104,7 +106,11 @@ def _game(args, bindings, feed):
         from .games.practice import PracticeAdapter
 
         live = None if scripted else _live(args, feed, PracticeAdapter.briefing)
-        return PracticeAdapter(live), live or ScriptedBrain(), live
+        if args.eyes == "model" or live is None:
+            return PracticeAdapter(live), live or ScriptedBrain(), live
+        game = PracticeAdapter()  # its own eyes are quick, so the model only gives commands
+        game.commander = live
+        return game, live, live
     from .games.ship_of_fools import ShipOfFoolsAdapter
     from .layout import Layout
 
@@ -269,6 +275,100 @@ def cmd_feed(args) -> int:
     return 0
 
 
+def _typed(heard) -> None:
+    """Passes on what's typed in this terminal."""
+
+    def read():
+        for line in sys.stdin:
+            heard(line)
+
+    threading.Thread(target=read, daemon=True).start()
+
+
+class _Talk:
+    """A companion with a way to hear and speak: typing, or a microphone and a voice."""
+
+    def __init__(self, args, **about) -> None:
+        from .companion.downloads import have_voice
+        from .companion.memory import Memory
+        from .companion.mind import Companion
+
+        self.voice = self.ears = None
+        if args.talk == "voice":
+            if not have_voice():
+                raise SystemExit(
+                    "The voice isn't here yet. Get it with: coop-player download voice"
+                )
+            from .companion.voice import Ears, Voice
+
+            self.voice = Voice()
+        model = None if args.no_model else _model(args, timeout=20)
+        if model:
+            model.long_edge = 512  # a smaller picture is enough to talk about, and quicker
+        listen = args.talk == "text" or args.always_listen
+        self.mind = Companion(Memory(), self.say, model, always_listen=listen, **about)
+        self.mind.greet()  # before listening, so an early answer comes after it
+        self.mind.start()
+        if self.voice:
+            self.ears = Ears(self.heard, self.voice)
+        else:
+            _typed(self.mind.hear)
+
+    def say(self, line: str) -> None:
+        print(f"{self.mind.memory.name}: {line}", flush=True)
+        if self.voice:
+            self.voice.say(line)
+
+    def heard(self, text: str) -> None:
+        note = "" if self.mind.addressed(text) else "  (not for me)"
+        print(f"I heard: {text}{note}", flush=True)
+        self.mind.hear(text)
+
+    def close(self) -> None:
+        self.mind.close()
+        if self.ears:
+            self.ears.close()
+        if self.voice:
+            self.voice.close()
+
+
+def cmd_talk(args) -> int:
+    """Talk with your companion, without a game."""
+    talk = _Talk(args)
+    print("Ctrl+C ends the conversation.", flush=True)
+    try:
+        end = time.monotonic() + args.seconds if args.seconds else float("inf")
+        while time.monotonic() < end:
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        pass
+    talk.close()
+    for error in talk.mind.errors[:3]:
+        print(f"Problem: {error}")
+    return 0
+
+
+def cmd_memory(args) -> int:
+    """Show what your companion remembers, or make it forget."""
+    from .companion.memory import Memory
+
+    memory = Memory()
+    if args.forget:
+        memory.forget_everything()
+        print("Everything is forgotten.")
+        return 0
+    print(f"{memory.path}\nIts name: {memory.name or 'none yet'}\n{memory.summary()}")
+    return 0
+
+
+def cmd_download(args) -> int:
+    """Get the models: the voice, the vision model or both. They go into this project's folder."""
+    from .companion.downloads import download
+
+    download(args.what)
+    return 0
+
+
 def cmd_run(args) -> int:
     """Play as player 2."""
     from .agent import Agent
@@ -278,12 +378,16 @@ def cmd_run(args) -> int:
     feed = _feed(args)
     game, brain, live = _game(args, bindings, feed)
     _countdown(args.delay)
-    listener, over = None, threading.Event()
+    listener, over, talk = None, threading.Event(), None
     with SafeOutput(inner) as out:
         agent = Agent(game, brain, feed, out, log=print)
         for name in (signal.SIGINT, signal.SIGTERM):
             signal.signal(name, lambda *_: agent.stop.set())
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+        if args.talk != "off":
+            talk = _Talk(args, game=game, feed=feed, live=live, agent=agent)
+            agent.partner = talk.mind
+        began = time.monotonic()
         try:
             from pynput import keyboard
 
@@ -312,6 +416,9 @@ def cmd_run(args) -> int:
                 listener.stop()
             if live:
                 live.close()
+            if talk:
+                talk.mind.memory.played(args.game, time.monotonic() - began)
+                talk.close()
     ms = sorted(rep.tick_ms) or [0.0]
     summary = {
         "stopped": rep.stopped,
@@ -410,15 +517,25 @@ def main(argv: list[str] | None = None) -> int:
     model.add_argument("--url", default=DEFAULT_URL, help="where the model runs")
     model.add_argument("--model", default=DEFAULT_MODEL)
     model.add_argument(
+        "--size", type=int, default=768, help="longest side of the pictures, in pixels"
+    )
+    model.add_argument(
         "--allow-remote", action="store_true", help="let screenshots go to another computer"
     )
     clip = argparse.ArgumentParser(add_help=False)
-    clip.add_argument("--frames", type=int, default=3, help="pictures in each clip for the model")
+    clip.add_argument("--frames", type=int, default=1, help="pictures in each clip for the model")
     clip.add_argument("--gap", type=float, default=0.25, help="seconds between those pictures")
     game = argparse.ArgumentParser(add_help=False)
     game.add_argument("--game", choices=["practice", "ship_of_fools"], default="practice")
     game.add_argument("--controls", help="controls file, instead of the built-in one")
     game.add_argument("--output", choices=KINDS, default="auto")
+    talk = argparse.ArgumentParser(add_help=False)
+    talk.add_argument(
+        "--always-listen", action="store_true", help="answer everything, not only its name"
+    )
+    talk.add_argument(
+        "--no-model", action="store_true", help="only names, memory and plain orders, no chat"
+    )
     wait = argparse.ArgumentParser(add_help=False)
     wait.add_argument("--delay", type=int, default=5, help="seconds to switch to the game")
     image = argparse.ArgumentParser(add_help=False)
@@ -435,10 +552,24 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--ask", type=int, default=0, metavar="N", help="also ask the model N times")
     s.add_argument("--out", default="feed", help="folder for the pictures")
     add("press", cmd_press, screen, game, wait)
-    s = add("run", cmd_run, screen, model, clip, game, wait)
+    s = add("run", cmd_run, screen, model, clip, game, wait, talk)
+    s.add_argument("--talk", choices=["off", "text", "voice"], default="off")
     s.add_argument("--brain", choices=["model", "scripted"], default="model")
+    s.add_argument(
+        "--eyes",
+        choices=["fast", "model"],
+        default="fast",
+        help="who finds things on the practice ship; other games have only the model for now",
+    )
     s.add_argument("--layout", help="layout file of the ship's deck, for ship_of_fools")
     s.add_argument("--seconds", type=float, default=600)
+    s = add("talk", cmd_talk, model, talk)
+    s.add_argument("--talk", choices=["text", "voice"], default="voice")
+    s.add_argument("--seconds", type=float)
+    s = add("memory", cmd_memory)
+    s.add_argument("--forget", action="store_true", help="forget everything, names included")
+    s = add("download", cmd_download)
+    s.add_argument("what", nargs="?", choices=["voice", "vision", "all"], default="all")
     s = add("stop", cmd_stop)
     s.add_argument("--camera", action="store_true", help="the camera instead; close the game first")
     s = add("map", cmd_map, screen, model, image)

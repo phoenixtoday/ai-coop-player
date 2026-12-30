@@ -27,7 +27,7 @@ It saves a few pictures of the game in `feed/`, then has the model watch and giv
 You should see something like this, with your own numbers:
 
 ```
-Video: 640x360, 20 pictures a second, 30 ms old when used. Saved 3 in feed.
+Video: 640x360, 20 pictures a second, 30 ms old when used. Saved 1 in feed.
 Model: a command 0.7 s after the picture, everything it sees in 1.6 s.
 It pointed at 4 things. Check them in feed/seen.png.
 ```
@@ -37,7 +37,7 @@ To look at the pictures, on the Mac: `scp -r deck@THE-ADDRESS:ai-coop-player/fee
 | The command comes | What to do |
 | --- | --- |
 | Within 1 second | Good. Go on. |
-| 1 to 2 seconds | Playable. Try `--frames 2`, then the graphics queue tip below. |
+| 1 to 2 seconds | Playable. Try `--size 512`, then the graphics queue tip below. |
 | Later than 2 seconds | Try a smaller model, or run it on the Mac for now (both below). |
 
 ## Play
@@ -47,6 +47,10 @@ To look at the pictures, on the Mac: `scp -r deck@THE-ADDRESS:ai-coop-player/fee
 .venv/bin/coop-player run --game ship_of_fools --layout deck.json --capture gamescope
 .venv/bin/coop-player stop                                        # from another terminal
 ```
+
+To talk with it, run `.venv/bin/coop-player download voice` once and add `--talk voice`. It uses
+SteamOS's default microphone and speakers. Nobody has tried that on SteamOS yet. `--talk text` lets
+you type over `ssh` instead.
 
 While it plays, it prints how live the video is and how far behind the commands are.
 

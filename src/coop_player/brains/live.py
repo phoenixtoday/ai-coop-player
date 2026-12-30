@@ -88,12 +88,13 @@ class LiveModel:
         self._asked = self._looked = float("-inf")
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self.hold = threading.Event()  # set while the model is needed for a conversation
         if start:
             threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            if not self.think():
+            if self.hold.is_set() or not self.think():
                 self._stop.wait(0.05)
 
     def think(self) -> bool:

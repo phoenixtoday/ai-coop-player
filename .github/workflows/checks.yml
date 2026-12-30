@@ -24,4 +24,6 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
+      - run: coop-player download voice
+        if: matrix.python == '3.13'
       - run: python -m pytest -m "not slow" -rs

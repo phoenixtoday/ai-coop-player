@@ -16,6 +16,9 @@ dependencies = [
     "mss>=9",
     # Linux and SteamOS use /dev/uinput directly. There pynput would need a compiler.
     "pynput>=1.7.7; sys_platform == 'darwin'",
+    # Listening and speaking. Version 2 can't pronounce words outside its dictionary.
+    "sherpa-onnx>=1.13.8,<2",
+    "sounddevice>=0.5; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]

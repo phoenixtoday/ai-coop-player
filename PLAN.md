@@ -22,8 +22,8 @@ on your Steam Machine and presses an ordinary controller or keyboard. Your Mac i
 
 1. **Watch.** SteamOS offers the game's picture as a live video stream, with no permission prompt.
    One small camera process reads it and always keeps the newest picture.
-2. **Think.** The model gets the last three pictures, half a second of play, so it can tell what's
-   moving. It writes its command first, like "load the left cannon", then where it sees enemies,
+2. **Think.** The model gets the newest picture, enlarged to 768 pixels. That was quicker and more
+   accurate than three small ones. It writes its command first, like "load the left cannon", then where it sees enemies,
    creatures on deck and holes.
 3. **Keep up.** The command is used before the answer is finished. Everything the model pointed at
    is then followed in each new picture, so a late answer still leads to the right place.
@@ -46,6 +46,18 @@ second with a larger model. One command on your machine prints the real numbers.
 
 Models that turn video straight into controller moves exist, but the open one I found (NitroGen)
 is for non-commercial use only and pauses the game while it thinks.
+
+**Measured on the Mac (M2 Max) on December 29, 2026,** on four pictures of the practice ship: a
+command after 1.3 seconds, everything it sees in about 2.9. It found 13 of 14 enemies, 3 of 6
+boarders and 7 of 23 holes. As the only eyes, that sinks the ship. With quick eyes for the reflexes
+and the model giving commands, the ship stays afloat. So step 6 below matters more than I thought.
+
+## A companion, not just a player
+
+It listens, talks, has a name and remembers you. Speech runs on the processor, so it doesn't slow
+the vision model down: 0.05 seconds to understand a sentence and about 0.3 to say one. Plain orders
+and names work by simple rules, at once. Chat uses the vision model, takes 2 to 4 seconds, and
+pauses the model's game commands meanwhile. The reflexes keep playing.
 
 ## Player 2's controls
 

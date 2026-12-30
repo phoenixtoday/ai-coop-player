@@ -14,6 +14,7 @@ from .outputs import SafeOutput
 from .skills import Reach
 from .vision import Me, find_me
 
+PATIENCE = 20.0  # seconds we keep trying to do what our partner asked
 FRESH = 3.0  # a command about pictures older than this many seconds is ignored
 
 
@@ -38,6 +39,28 @@ class Agent:
         self.clock, self.sleep, self.log = clock, sleep, log
         self.stop = threading.Event()
         self.report = Report()
+        self.partner = None  # a Companion, told what happens
+        self._order: tuple[str, float] | None = None  # what our partner asked for, until when
+
+    def ask(self, order: str) -> None:
+        """Our partner wants something. It comes before the model's ideas and our own."""
+        self._order = (order, self.clock() + (5.0 if order == "wait" else PATIENCE))
+
+    def _step(self, view, now: float) -> str | None:
+        """The next goal toward what our partner asked for, if there is one."""
+        if self._order is None:
+            return None
+        order, until = self._order
+        if now > until:
+            self._end_order(self._order, order == "wait")
+            return None
+        return self.game.toward(order, view)
+
+    def _end_order(self, order: tuple[str, float], ok: bool) -> None:
+        if self._order is order:  # not if a newer one came in meanwhile
+            self._order = None
+            if self.partner:
+                self.partner.order_ended(order[0], ok)
 
     def find_myself(self, tries: int = 4, swing: float = 0.28) -> Me | None:
         """Wiggle and watch. Alternates sideways and up-down in case a wall blocks one way."""
@@ -104,13 +127,21 @@ class Agent:
                     self.log(f"waiting: {exc}")
                 stalled = True
                 continue
+            if self.partner:
+                self.partner.notice(view)
+            order, step = self._order, self._step(view, now)
+            if goal and step and step != goal and todo and isinstance(todo[0], Reach):
+                self.game.finished(goal, False)
+                self.log(f"{goal} dropped, our partner wants {step}")
+                goal, rest_until = None, now
             command = self.brain.command
             fresh = command is not None and command is not used and now - command.seen < FRESH
             if fresh and (settled is None or command.seen > settled):
                 self.game.correct(command.holding)
 
             # Change course if the model saw what we were doing and still wants something else.
-            if goal and fresh and command.goal != goal and command.goal in view.goals:
+            asked = chooser == "partner"
+            if goal and not asked and fresh and command.goal != goal and command.goal in view.goals:
                 walking = todo and isinstance(todo[0], Reach)
                 if walking and command.seen > started + 0.3 and command.goal != "wait":
                     self.game.finished(goal, False)
@@ -124,6 +155,8 @@ class Agent:
                     used = command
                     if command.goal in view.goals:
                         goal, chooser, seen = command.goal, "model", command.seen
+                if step:
+                    goal, chooser, seen = step, "partner", None
                 todo = self.game.skills(goal, view)
                 self.log(f"{goal} ({chooser})")
             if goal is not None:
@@ -137,6 +170,9 @@ class Agent:
                     rep.goals.append((goal, chooser, ok))
                     rep.chosen_by[chooser] += 1
                     settled = now
+                    if chooser == "partner" and ok and order and order[0] != "wait":
+                        if goal.startswith(order[0]):
+                            self._end_order(order, True)
                     if goal == "wait" or not ok:
                         rest_until = now + 0.3
                     goal = None

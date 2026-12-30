@@ -4,19 +4,25 @@
 #   bash model.sh logs     see what it's doing
 #   bash model.sh stop     stop it and free the memory
 # SteamOS: llama.cpp's own Vulkan container, run by Podman, which SteamOS comes with.
-# Mac: llama.cpp from Homebrew.
+# Mac: llama.cpp and the model from `coop-player download vision`, or llama.cpp from Homebrew.
 set -euo pipefail
 name=coop-model
 model=${COOP_MODEL:-unsloth/Qwen3.5-4B-GGUF:Q4_K_M}
 options=(-hf "$model" -ngl 99 -c 8192 --parallel 1 --jinja --port 8080)
 
 if [ "$(uname)" = Darwin ]; then
-    if ! command -v llama-server >/dev/null; then
-        echo "This needs llama.cpp. To install it: brew install llama.cpp"
+    cd "$(dirname "$0")"
+    server=$(ls models/llama-*/llama-server 2>/dev/null | tail -1 || true)
+    server=${server:-$(command -v llama-server || true)}
+    if [ -z "$server" ]; then
+        echo "This needs the model and llama.cpp. To get both: .venv/bin/coop-player download vision"
         exit 1
     fi
+    if [ -z "${COOP_MODEL:-}" ] && [ -f models/Qwen3.5-4B-Q4_K_M.gguf ]; then
+        options=(-m models/Qwen3.5-4B-Q4_K_M.gguf --mmproj models/mmproj-F16.gguf "${options[@]:2}")
+    fi
     echo "Starting $model. Leave this window open, and press Ctrl+C to stop."
-    exec llama-server "${options[@]}" --host 127.0.0.1
+    exec "$server" "${options[@]}" --host 127.0.0.1
 fi
 
 if ! command -v podman >/dev/null; then
