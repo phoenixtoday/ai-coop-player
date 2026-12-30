@@ -1,0 +1,26 @@
+{
+  "checked": false,
+  "note": "Compare every line with Options > Controls in the game, then set checked to true.",
+  "aim_stick": "left",
+  "keyboard": {
+    "left": "a",
+    "right": "d",
+    "up": "w",
+    "down": "s",
+    "interact": null,
+    "drop": null,
+    "leave": null,
+    "carry_cannon": null,
+    "roll": null,
+    "fire": "mouse_left"
+  },
+  "gamepad": {
+    "interact": "A",
+    "drop": "B",
+    "leave": "A",
+    "carry_cannon": "Y",
+    "roll": "RB",
+    "fire": "X",
+    "start": "START"
+  }
+}

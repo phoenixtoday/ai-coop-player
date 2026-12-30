@@ -1,0 +1,76 @@
+# Handoff notes
+
+## What the owner asked for
+
+An open source AI companion that sends controller or keyboard signals as player 2 in desktop co-op
+games. Their choices so far, newest first:
+
+- The Steam Machine must stream live video to the vision model, so the model can give commands.
+- The Steam Machine is the machine to play and test on. They also have a Steam Deck, which may not
+  be fast enough. The Mac is for writing code.
+- SteamOS and Mac first. The target game is Ship of Fools. Support both controller and keyboard.
+- Embedded AI, running on the player's machine, with good vision.
+
+The owner said yes to a public GitHub repository on December 29, 2026:
+`phoenixtoday/ai-coop-player`. **Ask before installing anything on their system or changing a system
+setting.** Keep screenshots of the game out of the repository.
+
+PLAN.md has the full plan and the reasons.
+
+## State
+
+On the owner's Mac (Python 3.14): the quick tests pass, `doctor` can capture the screen and make the
+keyboard and controller outputs, and the practice window opens. The AI hasn't played in that window
+there yet.
+
+Works, tested on Linux only (Python 3.13):
+
+- **The live path, end to end:** a PipeWire video stream named `gamescope`, the camera, clips to a
+  model over HTTP, and its commands back out through a virtual controller that a simulated game
+  reads. The model there is a stand-in that finds practice-ship colors, and the stream is an
+  imitation of gamescope's.
+- The agent on the practice ship with a model that answers 1.2 seconds late, gives bad advice or
+  never answers. The ship sinks within 50 seconds without it.
+- A real window, real screen capture, real keys and a real mouse, with the plain rules.
+- The virtual controller and keyboard for SteamOS: the numbers match the kernel's headers, and the
+  events are right. No real device has been made, because the test machine had no `/dev/uinput`.
+- The Mac controller bridge: the C code answers correctly when built for Linux with stand-in
+  headers. It builds for Windows but hasn't been loaded by Wine.
+
+Never run: the real game, a Steam Machine or Deck, real gamescope, `model.sh`, a real vision
+model. So nobody knows yet how well Qwen3.5-4B reads Ship of Fools, or how fast.
+
+Known oddity: the imitation stream in the tests stopped after one picture in about 1 start in 12,
+whichever way it was read. I think that's the imitation (GStreamer's `pipewiresink`), not the
+camera, but haven't proved it. If the real stream does it too, look at `camera.py` first.
+
+## Next steps, in order
+
+1. The practice ship by hand on the Mac (docs/MAC.md). `setup.sh` is done there.
+2. `bash send.sh deck@ADDRESS --setup`, `bash model.sh` on the Steam Machine, then with a game
+   running `coop-player feed --capture gamescope --ask 5` (docs/STEAMOS.md). **This settles the two
+   biggest unknowns:** whether the video arrives, and how long the model takes.
+3. `coop-player press --game ship_of_fools`, as a controller, then as a keyboard. The game has a
+   known fault where it ignores a second controller.
+4. Fill in the controls and the deck layout (docs/SHIP_OF_FOOLS.md).
+5. First battle.
+6. Record 300 or more screenshots, label them, train a small detector (RF-DETR Nano, Apache-2.0)
+   and add it as another kind of eyes. The model then only gives commands.
+
+**First working version:** on the Steam Machine, with the owner playing, the pair wins 4 of 5
+ordinary battles, and the AI loads, fires, repairs and swats without being told. No mod and no
+network.
+
+## Working on the code
+
+- Checks: `.venv/bin/python -m pytest` (about 35 s on 4 cores; `-m "not slow"` about 20 s).
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`
+- `camera.py` reads gamescope, `feed.py` keeps the newest pictures, `brains/live.py` streams them
+  to the model and turns answers into commands, `agent.py` is the loop, `skills.py` the reflexes,
+  `games/ship.py` what a crew member does, `outputs/` one file per way to press things.
+- **Never connect to and leave gamescope's stream repeatedly**, and don't ask it for a particular
+  format. Both are reported to crash it or switch its stream off. Only `camera.py` may read it.
+- Never act on an old picture. `Feed.grab` raises instead of returning one.
+- `PracticeAdapter` may only use pixels. It must never read `PracticeShip`.
+- The model only gives a command from a fixed list and points at things. It never presses a button.
+- Keep Linux free of packages that need a compiler. SteamOS doesn't have one.

@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-coop-player"
+version = "0.2.0"
+description = "An AI player 2 for local co-op games: it watches the screen and presses ordinary controls."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10",
+    "mss>=9",
+    # Linux and SteamOS use /dev/uinput directly. There pynput would need a compiler.
+    "pynput>=1.7.7; sys_platform == 'darwin'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "pygame-ce>=2.5"]
+# For keyboard tests on a Linux desktop. Needs a C compiler and kernel headers.
+x11 = ["pynput>=1.7.7"]
+
+[project.scripts]
+coop-player = "coop_player.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+coop_player = ["data/*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+addopts = "-n auto --dist worksteal"
+markers = ["slow: plays in real time through real parts (about 15 seconds each)"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,58 @@
+# AI co-op player
+
+An AI player 2 for local co-op games. It watches the game live, thinks on your own machine and
+plays with an ordinary controller, or a keyboard and mouse. No game mods, no memory reading, no
+cloud.
+
+It runs on SteamOS (Steam Machine, Steam Deck) and macOS. The first game is **Ship of Fools**.
+This is an early starter: the AI crews the built-in practice ship, and hasn't been run against the
+real game yet.
+
+## How it works
+
+```
+            ┌─ newest picture, 20 times a second ─> reflexes ────────> controller or keys ─> game
+live video ─┤                                          ▲
+            └─ last 3 pictures ─> vision model ────────┘
+                                  a command, then where things are
+```
+
+- **Live video.** On SteamOS it comes straight from Gaming Mode, with no permission prompt.
+  Pictures never queue up. Whoever is ready takes the newest, and an old picture is never used.
+- **Vision model.** Qwen3.5-4B runs on the machine itself. It sees a short clip, so it can tell
+  what's moving. It writes its command first, and that's used before the answer is finished.
+- **Following.** What the model pointed at is tracked from picture to picture, so an answer that's
+  a second late still leads to where the enemy is now.
+- **Reflexes** walk, aim, fire and step aside for the partner. They never wait for the model. If
+  it's slow, silent or wrong, plain rules carry on.
+- **Finding itself:** it wiggles the stick at the start and sees which sailor moves with it.
+- **Safety:** it can only press the game's own controls, and lets go of everything if the video
+  stops, or if it stalls, crashes or is stopped. Pictures stay on this computer unless you add
+  `--allow-remote`.
+
+## Set up
+
+```bash
+git clone https://github.com/phoenixtoday/ai-coop-player.git
+cd ai-coop-player
+bash setup.sh
+```
+
+Then see [docs/STEAMOS.md](docs/STEAMOS.md), [docs/MAC.md](docs/MAC.md) and
+[docs/SHIP_OF_FOOLS.md](docs/SHIP_OF_FOOLS.md).
+
+| | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| SteamOS, Linux | Virtual Xbox controller | Virtual keyboard and mouse |
+| macOS | For games in CrossOver or Wine (experimental) | Real key and mouse events |
+
+## Add a game
+
+Write an adapter in `src/coop_player/games/`: the controls, a `look` that turns a picture into
+facts and sensible goals, and `skills` that turn a goal into moves. `practice.py` is the complete
+example. The model's commands are listed in `brains/live.py`.
+
+## License
+
+Apache-2.0. Ship of Fools belongs to its owners. This project isn't affiliated with them and
+contains none of the game's files.
