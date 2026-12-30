@@ -3,6 +3,8 @@ so window size and Retina scaling don't matter."""
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +22,17 @@ class Frame:
         return self.rgb[::step, ::step]
 
 
+def may_record_screen() -> bool:
+    """Without permission, macOS shows us the wallpaper and no windows, and gives no error."""
+    if sys.platform != "darwin":
+        return True
+    graphics = ctypes.cdll.LoadLibrary(
+        "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+    )
+    graphics.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+    return graphics.CGPreflightScreenCaptureAccess()
+
+
 class ScreenCapture:
     def __init__(self, region: tuple[int, int, int, int] | None = None, monitor: int = 1) -> None:
         self._region, self._monitor, self._sct = region, monitor, None
@@ -28,6 +41,11 @@ class ScreenCapture:
         if self._sct is None:  # opened by the thread that uses it, which some systems insist on
             import mss
 
+            if not may_record_screen():
+                raise RuntimeError(
+                    "macOS hides other windows from this app. Allow your terminal under System "
+                    "Settings > Privacy & Security > Screen Recording, then restart the terminal"
+                )
             self._sct = mss.mss()
             self._box = self._sct.monitors[self._monitor]
             if self._region:

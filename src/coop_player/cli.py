@@ -307,10 +307,13 @@ class _Talk:
             model.long_edge = 512  # a smaller picture is enough to talk about, and quicker
         listen = args.talk == "text" or args.always_listen
         self.mind = Companion(Memory(), self.say, model, always_listen=listen, **about)
+        if self.voice:
+            self.voice.finished = self.mind.spoke
         self.mind.greet()  # before listening, so an early answer comes after it
         self.mind.start()
         if self.voice:
-            self.ears = Ears(self.heard, self.voice)
+            self.ears = Ears(self.heard, None if args.headset else self.voice)
+            self.mind.partner_talking = lambda: self.ears.hearing
         else:
             _typed(self.mind.hear)
 
@@ -534,6 +537,11 @@ def main(argv: list[str] | None = None) -> int:
         "--always-listen", action="store_true", help="answer everything, not only its name"
     )
     talk.add_argument(
+        "--headset",
+        action="store_true",
+        help="you wear headphones, so it can listen while it speaks without hearing itself",
+    )
+    talk.add_argument(
         "--no-model", action="store_true", help="only names, memory and plain orders, no chat"
     )
     wait = argparse.ArgumentParser(add_help=False)
@@ -579,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--count", type=int, default=150)
     s.add_argument("--out", default="screenshots")
     s = add("practice", cmd_practice)
-    s.add_argument("--ai", choices=["keyboard", "gamepad"], default="keyboard")
+    s.add_argument("--ai", choices=["keyboard", "gamepad", "bridge"], default="keyboard")
     s.add_argument("--seconds", type=float)
     s.add_argument("--log")
 

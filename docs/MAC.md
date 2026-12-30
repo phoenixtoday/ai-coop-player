@@ -27,6 +27,9 @@ right Ctrl to let go and Return to fire. Then in another terminal:
 for your screen when it opens. The AI moves the real mouse, so take your hands off it.
 F12 stops it.
 
+**To keep your mouse,** give the AI a virtual controller instead: open the ship with
+`coop-player practice --ai bridge`, and add `--output gamepad` to the second command.
+
 **With the vision model:** `.venv/bin/coop-player download vision` (3.4 GB, and only into this
 folder), then `bash model.sh` in a third terminal, and leave out `--brain scripted`. The model then
 gives the commands. With `--eyes model` it's also the AI's only eyes, which isn't good enough to

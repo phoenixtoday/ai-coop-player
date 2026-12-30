@@ -20,11 +20,14 @@ PLAN.md has the full plan and the reasons.
 
 ## State
 
-On the owner's Mac (Python 3.14): the quick tests pass, `doctor` can capture the screen and make the
+On the owner's Mac (Python 3.14): the quick tests pass, `doctor` can make the
 keyboard and controller outputs, and the practice window opens. With the real Qwen3.5-4B, on a live
 practice ship in memory, the AI kept the ship afloat for 45 seconds, chatted, remembered a name and
 carried out orders. Speech was tested with synthetic voices fed straight to the recognizer.
-**Not tried yet:** a real microphone, a real person's voice, and the AI playing in the real window.
+The whole `run` command also worked with the real practice window, voice and controller bridge, but
+with the window's own pictures, because Terminal had no Screen Recording permission. The ship still
+sank before the end of those runs, so play needs work.
+**Not tried yet:** screen capture with that permission, a real microphone, a real person's voice.
 
 Works, tested on Linux only (Python 3.13):
 

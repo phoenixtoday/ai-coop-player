@@ -31,7 +31,7 @@ def test_names_itself_asks_yours_and_can_be_renamed(memory, said):
     mind = Companion(memory, said.append)
     mind.greet()
     assert memory.name in NAMES and memory.name in said[0] and "AI" in said[0]
-    mind.answer("I'm Sam.")
+    mind.answer("Name is Sam.")  # the recognizer lost the first word
     assert memory.partner == "Sam"
     mind.answer("I'll call you captain pickles from now on.")
     assert memory.name == "Captain Pickles" and "Captain Pickles" in said[-1]
@@ -86,6 +86,25 @@ def test_only_answers_when_spoken_to(memory, said):
     assert mentions("Captain Noodle", "noodle, load it")
     assert not mentions("Captain Noodle", "The sea is rough, captain.")
     assert not mentions("Pip", "pull up")
+
+
+def test_the_time_to_answer_starts_when_it_stops_speaking_and_it_never_cuts_in(memory, said):
+    now = [0.0]
+    memory.rename("Biscuit")
+    mind = Companion(memory, said.append, clock=lambda: now[0])
+    mind.say("A very long story.")
+    now[0] = 20.0
+    mind.spoke()
+    now[0] = 34.0
+    assert mind.addressed("Fine.")
+    now[0] = 60.0
+    mind.remark("leak", ["We're leaking!"], now[0])
+    mind.spoke()
+    assert len(said) == 2 and not mind.addressed("Fine.")  # a remark isn't a question
+    now[0] = 90.0
+    mind.partner_talking = lambda: True
+    mind.remark("leak", ["We're leaking!"], now[0])
+    assert len(said) == 2
 
 
 def test_chat_goes_to_the_model_with_the_picture_and_the_memory(memory, said):

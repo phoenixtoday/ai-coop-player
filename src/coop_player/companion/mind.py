@@ -30,7 +30,9 @@ RENAME = re.compile(
     re.I,
 )
 PARTNER = re.compile(r"\b(?:my name is|my name's|call me)\s+(.+)", re.I)
-JUST_A_NAME = re.compile(r"^(?:(?:hi|hey|hello)[,. ]+)?(?:i'm|i am|it's|it is)\s+(.+)", re.I)
+JUST_A_NAME = re.compile(
+    r"^(?:(?:hi|hey|hello)[,. ]+)?(?:i'm|i am|it's|it is|name is|name's)\s+(.+)", re.I
+)
 NOT_NAMES = set(
     "a an the not very so really too good great nice cool funny silly weird bad stupid cute "
     "terrible awesome when if later back what something anything".split()
@@ -91,6 +93,8 @@ class Companion:
         self.game, self.feed, self.live, self.agent = game, feed, live, agent
         self.always_listen, self.clock = always_listen, clock
         self.quiet = False
+        self.partner_talking = lambda: False  # the ears replace this
+        self._chatting = False  # was our last line part of a conversation, or just a remark?
         self.errors: list[str] = []
         self.history: deque[tuple[str, str]] = deque(maxlen=12)
         self._heard: queue.Queue[str | None] = queue.Queue()
@@ -104,8 +108,14 @@ class Companion:
 
     def say(self, line: str) -> None:
         self.history.append((self.memory.name or "You", line))
+        self._chatting = True
         self._open_until = self.clock() + LISTENING
         self._say(line)
+
+    def spoke(self) -> None:
+        """Our voice just finished a line. The time to answer starts now, not when it began."""
+        if self._chatting:
+            self._open_until = self.clock() + LISTENING
 
     def greet(self) -> None:
         m = self.memory
@@ -267,12 +277,15 @@ class Companion:
 
     def remark(self, key: str, lines: list[str], now: float) -> None:
         rested = now - self._last_remark > REST
+        if self.partner_talking():  # we can't hear while we speak, so never cut in
+            return
         if self.quiet or not rested or now - self._remarked.get(key, float("-inf")) < SAME_REST:
             return
         self._last_remark = self._remarked[key] = now
         window = self._open_until
         self.say(random.choice(lines))
-        self._open_until = window  # a remark isn't a question, so don't start listening to all
+        # A remark isn't a question, so it doesn't start a conversation.
+        self._open_until, self._chatting = window, window > now
 
     def order_ended(self, order: str, ok: bool) -> None:
         if not ok:

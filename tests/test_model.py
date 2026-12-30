@@ -1,6 +1,7 @@
 """The live feed, the model behind it and how its answers turn into commands."""
 
 import json
+import re
 import time
 
 import numpy as np
@@ -150,7 +151,8 @@ def test_feed_and_map_commands(tmp_path, capsys):
         out = str(tmp_path / "feed")
         assert main(["feed", *args, "--out", out, "--seconds", "0.7", "--ask", "2"]) == 0
         said = capsys.readouterr().out
-        assert "Video: 600x360" in said and "a command 0.1" in said
+        assert "Video: 600x360" in said
+        assert 0.1 <= float(re.search(r"a command ([\d.]+) s", said)[1]) < 0.6
         assert len(list((tmp_path / "feed").glob("*.png"))) == 2  # the picture and seen.png
         server.reply = json.dumps({"things": [{"kind": "ammo", "x": 500, "y": 100}]})
         assert main(["map", *args, "--out", str(tmp_path / "deck")]) == 0

@@ -92,6 +92,7 @@ class Voice:
         model = so.OfflineTtsModelConfig(vits=vits, num_threads=2)
         self._tts = so.OfflineTts(so.OfflineTtsConfig(model=model))
         self._play = play or play_sound
+        self.finished = lambda: None  # called after each line
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._until = float("inf") * -1
         self._busy = False
@@ -120,6 +121,7 @@ class Voice:
                 self.errors.append(f"{type(exc).__name__}: {exc}")
             self._until = time.monotonic() + ECHO
             self._busy = not self._lines.empty()
+            self.finished()
 
     def close(self, wait: float = 5.0) -> None:
         """Finishes what it was saying, then stops."""

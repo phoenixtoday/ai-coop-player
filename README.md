@@ -54,7 +54,8 @@ your voice ───> words ───> orders and chat ────────�
 - **Privacy.** Listening and speaking happen on this computer. Sound is never saved or sent.
 
 Say its name, or answer within 15 seconds of it speaking. Otherwise it would answer the game's own
-voices. It doesn't listen while it speaks. A headset works best. English only for now.
+voices. Through speakers it can't listen while it speaks, or it would hear
+itself. With headphones, add `--headset` and you can talk over it. English only for now.
 
 ## Set up
 
