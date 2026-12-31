@@ -477,11 +477,12 @@ def cmd_learn(args) -> int:
             spotter.stop.set()
             PID_FILE.unlink(missing_ok=True)
     feed.close()
-    results = [t.result for t in learner.tries]
     summary = {
-        "tries": len(results),
-        "changed_something": sum(r.startswith("changed") for r in results),
-        "could_not_get_there": sum(r.startswith("couldn't") for r in results),
+        "tries": learner.done,
+        "changed_something": learner.changed,
+        "could_not_get_there": learner.no_way,
+        "ships_lost": learner.lost,
+        "seconds_per_chapter": {k: c.seconds for k, c in learner.atlas.charts.items()},
         "times_the_goal_moved_on": learner.progress,
         "looks": spotter.looks,
         "seconds_a_look": _middle(spotter.model.seconds),
@@ -489,7 +490,7 @@ def cmd_learn(args) -> int:
         "lessons": lessons.words(),
     }
     print(json.dumps(summary, indent=2))
-    return 0 if results else 1
+    return 0 if learner.done or learner.progress else 1
 
 
 def cmd_stop(args) -> int:

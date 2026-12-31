@@ -17,7 +17,11 @@ TITLES = {"play": (74, 90), "options": (100, 114), "join": (148, 164)}  # where 
 
 
 def talking(rgb: np.ndarray) -> bool:
-    """During a conversation the game puts black bars above and below the picture."""
+    """A conversation: the paper it's written on, or the black bars above and below."""
+    if rgb.shape[:2] == SIZE:
+        paper = rgb[284:334, 200:440].astype(int)
+        if ((paper.min(-1) > 170) & (paper[..., 0] > paper[..., 2] + 8)).mean() > 0.7:
+            return True
     bar = rgb.shape[0] // 12
     return bool(rgb[:bar].mean() < 4 and rgb[-bar // 2 :].mean() < 12 and rgb.mean() > 12)
 

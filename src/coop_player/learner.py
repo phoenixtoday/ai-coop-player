@@ -30,6 +30,7 @@ from .controls import IDLE, Action
 from .explore import CELL, Atlas, Chart, MoveTracker, Sight, moving, scrolled
 from .feed import FeedStalled
 from .games.base import Thing
+from .games.fools_eyes import crab, health
 from .games.fools_screens import WayIn, screen
 from .vision import _blur
 
@@ -42,7 +43,9 @@ LOOK_FOR = {
     "plank": "loose brown plank",
     "ammo": "pile of cannonballs",
     "cannon": "cannon",
-    "wheel": "small steering wheel at the pointed end of the ship",
+    "wheel": "ship's helm with wooden spokes, on the right",
+    "paddles": "paddle wheel at the back",  # only here so it isn't taken for the helm
+    "arrow": "small yellow arrow pointing down",
     "enemy": "sea monster",
     "pier": "red wooden pier leading to the water",
     "ship": "wooden ship on the water",
@@ -50,10 +53,14 @@ LOOK_FOR = {
 LANDMARKS = {"pier", "ship"}
 ASHORE = ("pier", "ship", "plate", "marker")  # fewer things to look for, so a quicker answer
 ON_DECK = tuple(k for k in LOOK_FOR if k not in LANDMARKS)
+PLATE_GAPS = (0.108, 0.216)  # the three plates on the deck are always this far apart
+EXACT = {"plank", "ammo", "hole"}
 CARRIED = {"plank", "ammo", "cannon"}
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
+# Ways to swing at what climbs aboard: seconds pressed, seconds between. The best one is learned.
+SWINGS = {"quick": (0.08, 0.17), "steady": (0.1, 0.4), "held": (0.6, 0.15)}
 NO_WAY = "couldn't get there"
 CHANGED = 40  # this many pixels must change and stay changed for a try to count
 
@@ -126,6 +133,11 @@ class Spotter:
         self.frame, self.looks = frame, self.looks + 1
 
 
+def dark(pictures: list[np.ndarray]) -> float:
+    """How much of a place is nearly black, as a hole is."""
+    return float((np.median(np.stack(pictures), axis=0).max(-1) < 75).mean())
+
+
 def settled_change(before: list[np.ndarray], after: list[np.ndarray]) -> int:
     """Pixels that were steady before, are steady after, and differ. Ignores what just moves."""
     a, b = np.stack(before).astype(np.int16), np.stack(after).astype(np.int16)
@@ -154,6 +166,7 @@ class Sailor:
         self._tracker: MoveTracker | None = None
         self.before: MoveTracker | None = None  # the last one, for its count of the scrolling
         self.held = "empty"
+        self.took = 0.0  # when we last picked something up
         self.stuck = 0
         self.recent: deque[Try] = deque(maxlen=8)
 
@@ -182,6 +195,9 @@ class Learner:
         self.sailors = [Sailor(name, out) for name, out in outputs.items()]
         self.folder, self.log, self.clock, self.sleep = folder, log, clock, sleep
         self.tries: list[Try] = []
+        self.done = self.changed = self.no_way = 0  # tries, over all games
+        self.lost = 0  # ships
+        self._game_began = clock()
         self.progress = 0  # times the game's marker moved on
         self._marker: Thing | None = None  # where the game's marker is, seen twice
         self._maybe: Thing | None = None  # seen once somewhere else
@@ -197,6 +213,9 @@ class Learner:
         self._heading = (1, 0)
         self._bumps = 0
         self._mapped = 0
+        self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
+        self._marker_look: np.ndarray | None = None
+        self._heard: list[np.ndarray] = []  # first lines of this game's conversations
 
     def hold(self, sailor: Sailor, action: Action, seconds: float) -> None:
         end = self.clock() + seconds
@@ -212,6 +231,8 @@ class Learner:
             self.hold(sailor, act, 0.12)
             sailor.output.release_all()
             self.sleep(0.15 if command == "attack" else 0)
+        if point:  # the crosshair stays where it was put, and would hide what's under it
+            self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
 
     def find(self, sailor: Sailor) -> bool:
         """Wiggle and watch who moves. Someone at a wheel or cannon can't, so let go and retry."""
@@ -443,22 +464,30 @@ class Learner:
         mark = "?" if self.chapter.startswith("?") else ""
         self.new_chapter(f"{mark}{int(self.chapter.strip('?')) + 1}")
 
-    def window(self, at: tuple[float, float], seconds: float = 0.35) -> list[np.ndarray]:
+    def window(self, at: tuple[float, float], seconds: float = 0.35, r=None) -> list[np.ndarray]:
         """A few pictures of the area around a place."""
         out, end = [], self.clock() + seconds
         while self.clock() < end or len(out) < 3:
             rgb = self.feed.grab().rgb
             height, width = rgb.shape[:2]
-            x, y, r = int(at[0] * width), int(at[1] * height), height // 7
-            out.append(rgb[max(0, y - r) : y + r, max(0, x - r) : x + r])
+            x, y, half = int(at[0] * width), int(at[1] * height), r or height // 7
+            out.append(rgb[max(0, y - half) : y + half, max(0, x - half) : x + half])
             self.sleep(0.06)
         return out
 
     def ideas(self, sailor: Sailor) -> list[Try]:
-        things = [t for t in self.seen() if t.kind != "marker"]
+        skip = {"marker", "arrow", "paddles"} | LANDMARKS
+        things = [t for t in self.seen() if t.kind not in skip]
+        carried = [(s.held, s.at) for s in self.sailors if s.held != "empty" and s.at]
+        things = [
+            t for t in things
+            if not any(t.kind == held and math.dist((t.x, t.y), at) < 0.12 for held, at in carried)
+        ]  # fmt: skip
         # The marker hangs over what matters, also when the eyes can't name that.
         things += [
-            Thing("goal", t.x, t.y + 0.13) for t in self.seen() if t.kind == "marker"
+            Thing("goal", t.x, t.y + 0.13)
+            for t in self.seen()
+            if t.kind == "marker" and not self.wanted()
         ]  # fmt: skip
         out = []
         for t in things:
@@ -486,19 +515,31 @@ class Learner:
         return [t._replace(x=t.x + dx, y=t.y + dy) for t in self.spotter.things]
 
     def on_deck(self) -> bool:
-        """With something to do on the ship, rather than on the way somewhere."""
+        """On the ship, rather than on the way somewhere. Holds until the view moves away."""
+        now = self.feed.grab().rgb
+        if self._deck is not None:
+            shift = scrolled(self._deck, now)
+            if shift and math.hypot(*shift) < 12:
+                return True
+        self._deck = now if self._sees_deck() else None
+        return self._deck is not None
+
+    def _sees_deck(self) -> bool:
         things = self.seen()
-        plates = [t.y for t in things if t.kind == "plate"]
-        row = any(abs(a - b) < 0.03 for i, a in enumerate(plates) for b in plates[i + 1 :])
-        return row and any(t.kind in ("marker", "hole", "enemy") for t in things)
+        plates = [t for t in things if t.kind == "plate"]
+        return any(
+            abs(a.y - b.y) < 0.03 and any(abs(abs(a.x - b.x) - gap) < 0.015 for gap in PLATE_GAPS)
+            for i, a in enumerate(plates) for b in plates[i + 1 :]
+        )  # fmt: skip
 
     def wanted(self) -> Thing | None:
         """The thing the game's marker hangs over: the nearest one below it."""
         things = self.seen()
-        marker = next((t for t in things if t.kind == "marker"), None)
+        signs = ("marker", "arrow", "paddles")
+        marker = next((t for t in things if t.kind in signs[:2]), None)
         below = [
             t for t in things
-            if marker and t.kind != "marker" and abs(t.x - marker.x) < 0.06
+            if marker and t.kind not in signs and abs(t.x - marker.x) < 0.06
             and 0 < t.y - marker.y < 0.25
         ]  # fmt: skip
         return min(below, key=lambda t: math.dist((t.x, t.y), marker[1:]), default=None)
@@ -516,7 +557,10 @@ class Learner:
             walls = sum(
                 old.result == NO_WAY and math.dist(old.at, idea.at) < 0.06 for old in sailor.recent
             )
-            return self.lessons.guess(idea.key) * 0.5**again * 0.3**walls * (2.0 if goal else 1.0)
+            # What the marker points at may need something brought to it.
+            bring = sailor.held == "empty" and idea.command == "pick_up" and idea.thing in CARRIED
+            push = (3.0 if sailor.held != "empty" else 1.5) if goal else 2.0 if bring else 1.0
+            return self.lessons.guess(idea.key) * 0.5**again * 0.3**walls * push
 
         return max(self.ideas(sailor), key=score)
 
@@ -529,19 +573,29 @@ class Learner:
             self.sleep(0.3)
             return
         if where not in ("game", "talk"):
+            if where == "main" and self.tries:
+                self.log(f"SHIP LOST, {self.clock() - self._game_began:.0f} s into the game")
+                self.lost += 1
+                self.tries.clear()
             for each in self.sailors:
                 each.tracker, each.held = None, "empty"
             self._marker = self._maybe = None
             self._talked = True
             if where == "join":
                 self.new_chapter("0")  # a new game always starts at the same place
+                self._game_began = self.clock()
+                self._heard = []
             self.way_in.step(where)
             return
         if where == "talk":
             if not self._talked:
-                self.moved_on("a conversation started")
-                self.end_chapter()
-            self._talked = True
+                self._talked = True
+                self.sleep(2.5)  # let the first line be written out
+                if self._heard_before(self.feed.grab().rgb):
+                    self.log("a conversation we've had before")
+                else:
+                    self.moved_on("a new conversation started")
+                    self.end_chapter()
             self.press(sailor, "interact")
             self.log("a conversation: moving it on")
             self.sleep(1.0)
@@ -558,6 +612,13 @@ class Learner:
         if ashore:
             self.explore(sailor)
             return
+        if crab(self.feed.grab().rgb):
+            for each in self.sailors:
+                if each.tracker is None and not self.stop():
+                    self.find(each)
+            self.fight()
+            return
+        self._look_at_hands(sailor)
         idea = self.choose(sailor)
         idea.t = self.clock()
         reached = True
@@ -568,7 +629,12 @@ class Learner:
             return
         if reached:
             here = idea.at if idea.command == "attack" else sailor.at
-            quiet, before = self.window(here), self.window(here)
+            # A thing that can be taken or mended is judged on its own few pixels.
+            exact = idea.command != "attack" and idea.thing in EXACT and sailor.held == "empty"
+            exact = exact or (idea.command == "interact" and idea.thing == "hole")
+            where, r = (idea.at, 11) if exact else (here, None)
+            quiet, before = self.window(where, r=r), self.window(where, r=r)
+            hands = self.window(sailor.at) if exact and sailor.held != "empty" else None
             aim = None
             if idea.command == "attack":
                 dx, dy = idea.at[0] - sailor.at[0], idea.at[1] - sailor.at[1]
@@ -576,27 +642,126 @@ class Learner:
                 aim = (dx / size, dy / size)
             self.press(sailor, idea.command, aim, idea.at if aim else None)
             self.sleep(0.6)
-            after = self.window(here)
+            after = self.window(where, r=r)
             # What changes without us, such as water, doesn't count.
             noise, change = settled_change(quiet, before), settled_change(before, after)
-            good = change > max(CHANGED, 2.5 * noise)
+            good = change > max(4 * r * r * 0.3 if exact else CHANGED, 2.5 * noise)
             if not good:
                 self.lessons.learn(idea.key, bad=1)
             idea.result = f"changed {change} pixels" if good else "nothing happened"
-            if good:
+            if good and idea.thing == "hole" and dark(before) > 0.15 and dark(after) < 0.07:
+                self.tries.append(idea)
+                self.moved_on("the hole is mended", newest=1)
+                self.tries.pop()
+            if hands and not good:  # it may have been put down next to the thing instead
+                if settled_change(hands, self.window(sailor.at)) > 3 * CHANGED:
+                    sailor.held = "empty"
+            elif good:
                 self._hands(sailor, idea)
         else:
             idea.result = NO_WAY
         sailor.recent.append(idea)
         self.tries.append(idea)
+        self.done += 1
+        self.changed += idea.result.startswith("changed")
+        self.no_way += idea.result == NO_WAY
         self.log(f"{sailor.name}: {idea.key} at {idea.at[0]:.2f}, {idea.at[1]:.2f}: {idea.result}")
         self._note(sailor, idea)
 
+    def _heard_before(self, rgb: np.ndarray) -> bool:
+        """The same first line again isn't progress, or it would talk to one person forever."""
+        lines = rgb[284:334, 170:480:].astype(int).max(-1) < 150
+        for old in self._heard:
+            if (lines & old).sum() > 0.75 * max((lines | old).sum(), 1):
+                return True
+        self._heard.append(lines)
+        return False
+
     def _hands(self, sailor: Sailor, idea: Try) -> None:
-        if idea.command in ("interact", "pick_up") and idea.thing in CARRIED:
-            sailor.held = idea.thing if sailor.held == "empty" else "empty"
-        elif idea.command in ("drop", "interact"):
-            sailor.held = "empty"
+        """What we hold after a try that changed something."""
+        if sailor.held != "empty":
+            sailor.held = "empty"  # used, or put down
+            return
+        near = [
+            t for t in self.seen() if t.kind in CARRIED and math.dist((t.x, t.y), idea.at) < 0.09
+        ]  # fmt: skip
+        if idea.command == "pick_up":  # whatever we took it for, what lay there is in our hands
+            sailor.held = near[0].kind if near else "something"
+        elif idea.command == "interact" and idea.thing in CARRIED:
+            sailor.held = idea.thing
+        sailor.took = self.clock()
+
+    def fight(self, seconds: float = 12.0) -> None:
+        """Both go to the crab and swing until it's gone. Which way to swing is learned."""
+        for sailor in self.sailors:
+            if sailor.held != "empty":  # full hands can't swing
+                self.press(sailor, "drop")
+                sailor.held = "empty"
+        way = max(SWINGS, key=lambda w: self.lessons.guess(f"fight: {w}"))
+        down, pause = SWINGS[way]
+        before, start = health(self.feed.grab().rgb), self.clock()
+        seen, gone, swings = start, False, 0
+        while self.clock() < start + seconds and not self.stop():
+            rgb, now = self.feed.grab().rgb, self.clock()
+            if screen(rgb) != "game":
+                gone = screen(rgb) == "talk"
+                break
+            at = crab(rgb)
+            if at is None:
+                if now - seen > 0.7:
+                    gone = True
+                    break
+                for sailor in self.sailors:
+                    sailor.output.apply(IDLE)
+                self.sleep(0.04)
+                continue
+            seen = now
+            swinging = (now - start) % (down + pause) < down
+            swings += swinging
+            for sailor in self.sailors:
+                sailor.output.apply(self._toward(sailor, rgb, at, swinging))
+            self.sleep(0.04)
+        for sailor in self.sailors:
+            sailor.output.release_all()
+            self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+            sailor.stuck = 2  # in the scuffle we lost count of where we are
+        lost = max(0, before - health(self.feed.grab().rgb)) if gone else before
+        good = gone and lost < 8
+        self.lessons.learn(f"fight: {way}", good=2 * int(good), bad=int(not good))
+        took = self.clock() - start
+        self.log(
+            f"FIGHT ({way}): {'drove it off' if gone else 'it stayed'} in {took:.1f} s, "
+            f"{'no harm done' if lost < 8 else 'the ship was hurt'}"
+        )
+
+    def _toward(self, sailor: Sailor, rgb: np.ndarray, at, swinging: bool) -> Action:
+        """One tick of a fight: get beside the crab, press against the railing and swing."""
+        if sailor.tracker is None:
+            return IDLE
+        sailor.tracker.update(rgb)
+        x, y = sailor.at
+        side = -1.0 if at[1] < 0.47 else 1.0  # it hangs on the upper or the lower railing
+        dx = (at[0] - x) * 16 / 9
+        near = abs(dx) < 0.09
+        move = (0.0 if abs(dx) < 0.04 else math.copysign(1.0, dx), side if near else 0.0)
+        aim = ((at[0] - x) * 16 / 9, at[1] - y)
+        size = math.hypot(*aim) or 1.0
+        aim = (aim[0] / size, aim[1] / size)
+        buttons = frozenset({"fire"}) if near and swinging else frozenset()
+        # On a controller the walking stick also aims, so aim only while the blow falls.
+        return Action(move, buttons, aim=aim if buttons else None, point=at)
+
+    def _look_at_hands(self, sailor: Sailor) -> None:
+        """If the thing we think we hold lies somewhere else, we don't hold it."""
+        frame = self.spotter.frame
+        if sailor.held == "empty" or not sailor.at or frame is None or frame.t < sailor.took + 1:
+            return
+        mates = [s.at for s in self.sailors if s.at]
+        for t in self.seen():
+            if t.kind == sailor.held and all(math.dist((t.x, t.y), m) > 0.12 for m in mates):
+                self.log(f"{sailor.name}: I'm not holding the {t.kind} after all")
+                sailor.held = "empty"
+                return
 
     def check_progress(self) -> None:
         """When the game's marker moves on, credit what was just done. That's the real reward."""
@@ -612,25 +777,48 @@ class Learner:
         if self._maybe is None or math.dist(marker[1:], self._maybe[1:]) > 0.06:
             self._maybe = marker  # wait for a second look before believing it
             return
+        if self._marker and self._still_there(self._marker, self.spotter.frame):
+            self._maybe = None  # there are two that look alike, such as someone's speech bubble
+            return
         first, self._marker, self._maybe = self._marker is None, marker, None
+        self._marker_look = self._around(marker, self.spotter.frame, 9)
         if first:
             return
         self.moved_on("the goal marker moved")
 
-    def moved_on(self, why: str) -> None:
+    def _around(self, thing: Thing, frame, r: int) -> np.ndarray | None:
+        if frame is None:
+            return None
+        height, width = frame.rgb.shape[:2]
+        x = min(max(int(thing.x * width), r), width - r)
+        y = min(max(int(thing.y * height), r), height - r)
+        return frame.rgb[y - r : y + r, x - r : x + r].astype(np.int16)
+
+    def _still_there(self, thing: Thing, frame) -> bool:
+        """Does it look the same there, give or take the marker's bobbing?"""
+        old, area = self._marker_look, self._around(thing, frame, 17)
+        if old is None or area is None:
+            return False
+        n, m = old.shape[0], area.shape[0]
+        return any(
+            np.abs(area[y : y + n, x : x + n] - old).mean() < 22
+            for y in range(m - n + 1) for x in range(m - n + 1)
+        )  # fmt: skip
+
+    def moved_on(self, why: str, newest: int = 3) -> None:
         """The game moved on. The latest tries that did something get the credit, newest most."""
         self.progress += 1
         self.log(f"   PROGRESS: {why}")
         did = [
             t for t in self.tries if t.result.startswith("changed") and self.clock() - t.t < 25
         ]  # fmt: skip
-        for idea, good in zip(reversed(did), (4, 2, 1), strict=False):
+        for idea, good in zip(reversed(did), (4, 2, 1)[:newest], strict=False):
             self.lessons.learn(idea.key, good=good)
             self.log(f"   credit {good}: {idea.key}")
 
     def _note(self, sailor: Sailor, idea: Try) -> None:
         """Keep the picture and the result, for a later training. Never in the project."""
-        n = len(self.tries)
+        n = self.done
         if self.folder is None or n > MOST_PICTURES:
             return
         from PIL import Image
@@ -647,7 +835,10 @@ class Learner:
     def run(self, seconds: float, stop=lambda: False) -> None:
         end = self.clock() + seconds
         self.stop = lambda: stop() or self.clock() > end
+        self._began = self.clock()
         n = 0
+        for sailor in self.sailors:  # a crosshair left over the deck would hide what's under it
+            self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
         try:
             while not self.stop():
                 try:

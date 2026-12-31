@@ -7,6 +7,7 @@ import numpy as np
 
 from coop_player.capture import Frame
 from coop_player.games.base import Thing
+from coop_player.games.fools_eyes import crab
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
 
@@ -41,7 +42,7 @@ class Deck:
         rgb[250:] = self.water.randrange(80, 200)  # never still
         if self.plank:
             x, y = self.plank
-            rgb[y + 12 : y + 24, x - 14 : x + 14] = (150, 90, 40)
+            rgb[y - 11 : y + 11, x - 11 : x + 11] = (150, 130, 110)
         x, y = int(self.x), int(self.y)
         rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
         rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255  # the icons that are there during play
@@ -53,7 +54,7 @@ class Deck:
 # A deck with some texture, since scrolling is measured from it.
 BOARDS = np.random.default_rng(2).integers(100, 140, (45, 80, 3), np.uint8)
 BOARDS = BOARDS.repeat(8, 0).repeat(8, 1)
-PLATES = [Thing("plate", 0.2, 0.3), Thing("plate", 0.8, 0.3)]  # so it knows this is a deck
+PLATES = [Thing("plate", 0.2, 0.3), Thing("plate", 0.308, 0.3)]  # so it knows this is a deck
 
 
 class Spotter:
@@ -139,7 +140,7 @@ def test_notices_a_conversation():
 def test_the_goal_moves_on_only_when_seen_twice(tmp_path):
     deck = Deck()
     learner = make(tmp_path, deck)
-    eyes = learner.spotter = type("Eyes", (), {"looks": 0, "things": []})()
+    eyes = learner.spotter = type("Eyes", (), {"looks": 0, "things": [], "frame": None})()
     key = "empty: interact plank"
     learner.tries = [Try("interact", "plank", (0.5, 0.5), key, 0.0, "changed 99 pixels")]
 
@@ -194,3 +195,61 @@ def test_presses_nothing_on_an_unknown_screen(tmp_path):
     learner.turn(learner.sailors[0])
     learner.press(learner.sailors[0], "interact")
     assert screen(plain.rgb) == "unknown" and pressed == []
+
+
+def test_notices_a_speech_box_without_black_bars():
+    rgb = np.full((360, 640, 3), 120, np.uint8)
+    rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
+    assert screen(rgb) == "game"
+    rgb[276:340, 153:487] = (240, 235, 215)
+    assert screen(rgb) == "talk"
+
+
+def test_talking_to_the_same_person_again_is_not_progress(tmp_path):
+    learner = make(tmp_path, Deck())
+    rng = np.random.default_rng(0)
+    first, second = (np.full((360, 640, 3), 230, np.uint8) for _ in range(2))
+    for rgb in (first, second):
+        rgb[290:300, 180:460][rng.random((10, 280)) > 0.5] = 60
+    assert [learner._heard_before(p) for p in (first, second, first)] == [False, False, True]
+
+
+def test_knows_what_it_picked_up_by_what_lay_there(tmp_path):
+    learner = make(tmp_path, Deck())
+    sailor = learner.sailors[0]
+    where = (400 / 640, 175 / 360)
+    learner._hands(sailor, Try("pick_up", "plate", where, "empty: pick_up plate"))
+    assert sailor.held == "plank"
+    learner._hands(sailor, Try("interact", "hole", where, "plank: interact hole"))
+    assert sailor.held == "empty"
+
+
+def test_drives_off_a_crab(tmp_path):
+    """The crab hangs on the upper railing until it has been hit five times."""
+
+    class Crab(Deck):
+        hits, down = 0, False
+
+        def apply(self, action):
+            self.action = action
+            fire = "fire" in action.buttons
+            if fire and not self.down and abs(self.x - 330) < 45 and self.y < 185:
+                self.hits += 1
+            self.down = fire
+
+        def grab(self, wait=None):
+            frame = super().grab()
+            frame.rgb[:42] = np.where(frame.rgb[:42] == 255, 255, 120)
+            if self.hits < 5:
+                frame.rgb[100:125, 300:360] = (120, 60, 75)
+            return frame
+
+    deck = Crab()
+    deck.plank = None
+    learner = make(tmp_path, deck)
+    assert learner.find(learner.sailors[0])
+    learner.fight()
+    assert deck.hits == 5
+    assert sum(good for good, _ in learner.lessons.counts.values()) == 2
+    deck.hits = 0
+    assert crab(deck.grab().rgb) and not crab(Deck().grab().rgb)
