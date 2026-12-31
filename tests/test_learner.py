@@ -851,3 +851,29 @@ def test_says_no_to_questions_it_did_not_ask():
     way = WayIn({"green": Pad(), "blue": Pad()}, lambda: Frame(rgb, 0.0), lambda _: None, print)
     way.step("question")
     assert pressed == ["drop"]
+
+
+def test_does_not_take_the_ground_in_town_for_a_deck(monkeypatch):
+    """It once did, remembered the ground's color as the deck's, and stayed "aboard" in town."""
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
+    town = np.full((360, 640, 3), (25, 30, 45), np.uint8)
+    town[130:205, 195:440] = (65, 104, 119)
+    for x, y in ((248, 177), (315, 177), (384, 177)):
+        town[y - 7 : y + 8, x - 11 : x + 12] = (30, 45, 60)
+    assert ship_shift(town) is None and fools_eyes._known_deck is None
+
+
+def test_forgets_the_light_after_a_voyage(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", np.array((145.0, 166.0, 98.0)))
+    fools_eyes.forget_light()
+    assert fools_eyes._known_deck is None
+
+
+def test_an_unknown_view_is_the_sea_only_after_sailing(tmp_path):
+    for sailing, aboard in ((False, False), (True, True)):
+        learner = make(tmp_path / str(sailing), Deck())
+        learner.on_deck = lambda: False
+        learner.views.locate = lambda *_, **__: None
+        learner._aboard, learner._sailing, learner._docked = True, sailing, False
+        learner.turn(learner.sailors[0])
+        assert learner._aboard is aboard

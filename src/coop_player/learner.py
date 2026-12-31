@@ -1049,6 +1049,7 @@ class Learner:
                 self.lost += 1
                 self.tries.clear()
             if where in ("join", "summary"):
+                fools_eyes.forget_light()
                 self.new_game()
             self.way_in.step(where)
             return
@@ -1076,7 +1077,8 @@ class Learner:
         self._stalled = 0
         self._talked = False
         ashore = not self.on_deck()
-        if ashore and self._aboard and not self.views.locate(self.feed.grab().rgb):
+        at_sea = self._aboard and self._sailing and not self._docked
+        if ashore and at_sea and not self.views.locate(self.feed.grab().rgb):
             ashore = False  # out at sea the ship isn't always at its usual place
         self.spotter.kinds = ASHORE if ashore else ON_DECK
         if not ashore and not self._aboard:
@@ -1960,8 +1962,9 @@ class Learner:
             for picture in folder.glob("*.jpg"):
                 picture.unlink()
             folder.rmdir()
-        film, n, last, began = self.folder / "film", 0, None, self.clock()
-        while not self.stop() and n < 5000:
+        film, last, began = self.folder / "film", None, self.clock()
+        kept: deque[Path] = deque()  # the newest, so a long run doesn't fill the disk
+        while not self.stop():
             time.sleep(0.11)
             if self._where not in ("map", "talk") and (not self._aboard or self._docked):
                 continue
@@ -1972,9 +1975,12 @@ class Learner:
             if last is None:
                 film.mkdir(parents=True, exist_ok=True)
             if frame.t != last:
-                last, n = frame.t, n + 1
+                last = frame.t
                 name = film / f"{int((frame.t - began) * 1000):08d}.jpg"
                 Image.fromarray(frame.rgb).save(name, quality=80)
+                kept.append(name)
+                if len(kept) > 5000:
+                    kept.popleft().unlink(missing_ok=True)
 
     def run(self, seconds: float, stop=lambda: False) -> None:
         end = self.clock() + seconds

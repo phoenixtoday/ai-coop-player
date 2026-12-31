@@ -162,6 +162,8 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
     color = np.median(deck, axis=0)
     if color.max() < 90 or (np.abs(deck - color).max(1) < 24).sum() < 4:
         return None
+    if color[2] > color[0]:  # the ground in town, not wood; and it would be remembered
+        return None
     darker = (at(PEDESTALS).max(1) < color.max() - 30).sum()
     apart = (np.abs(at(WATER) - color).max(1) > 35).sum()
     gain = DECK_COLOR / np.maximum(color, 1)
@@ -169,6 +171,12 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
         return None
     _known_deck = np.maximum(color, 1)
     return gain
+
+
+def forget_light() -> None:
+    """The voyage is over, so the next place may be lit differently."""
+    global _known_deck, _last_light
+    _known_deck, _last_light = None, (None, None)
 
 
 def plain(rgb: np.ndarray) -> tuple[np.ndarray, bool]:
