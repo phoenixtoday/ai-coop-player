@@ -800,3 +800,30 @@ def test_resumes_a_paused_game_and_nothing_else():
     rgb[[246, 258], 292:350] = 255
     way.step("pause")
     assert "interact" in pressed[-2].buttons
+
+
+def test_gives_up_a_voyage_only_when_it_is_hopeless():
+    class Pause:
+        """Resume, Give Up and Return to Menu, one below the other."""
+
+        line, chosen = 0, None
+
+        def grab(self):
+            rgb = np.zeros((360, 640, 3), np.uint8)
+            rgb[26:29, 0:96] = 255
+            top = 246 + 20 * self.line
+            rgb[[top, top + 12], 292:350] = 255
+            return Frame(rgb, 0.0)
+
+        def apply(self, action):
+            if action.move[1]:
+                self.line = max(0, self.line + int(action.move[1]))
+            if "interact" in action.buttons:
+                self.chosen = self.line
+
+    for hopeless, line in ((False, 0), (True, 1)):
+        game = Pause()
+        way = WayIn({"green": game, "blue": Pause()}, game.grab, lambda _: None, print)
+        way.hopeless = hopeless
+        way.step("pause")
+        assert game.chosen == line and not way.hopeless

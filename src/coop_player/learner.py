@@ -33,7 +33,7 @@ from .games import fools_eyes
 from .games.base import Thing
 from .games.fools_eyes import SLACK, WIDE, crab, health, ship_shift
 from .games.fools_labels import labels
-from .games.fools_screens import WayIn, screen
+from .games.fools_screens import WayIn, screen, speech
 from .vision import _blur
 
 # What we call a thing, and the plain words with which the model finds it. The wording matters:
@@ -1063,11 +1063,11 @@ class Learner:
                 else:
                     self.moved_on("a new conversation started")
             before = self.feed.grab().rgb
-            if self._stalled < 3:
+            if self._stalled < 3 and speech(before):
                 self.press(sailor, "interact")
                 self.log("a conversation: moving it on")
             else:
-                self._wake(self._stalled - 3)
+                self._wake(max(0, self._stalled - 3 * speech(before)))
             self.sleep(1.0)
             after = self.feed.grab().rgb
             still = (np.abs(after.astype(np.int16) - before).max(-1) > 40).mean() < 0.002
@@ -1215,6 +1215,7 @@ class Learner:
                 for b in ("roll", "fire", "drop", "interact")]  # fmt: skip
         ways = [w for w in ways if w[0] == "roll" or w[1] == (0.0, 0.0)] + [("start", (0.0, 0.0))]
         button, move = ways[n // 3 % len(ways)]
+        self.way_in.hopeless = n >= 3 * len(ways) - 3  # after everything else has been tried
         crews = [self.sailors[:1], self.sailors[-1:], self.sailors]
         crew = self.sailors[-1:] if button == "start" else crews[n % 3]
         if button == "start" and n % 3 == 2:

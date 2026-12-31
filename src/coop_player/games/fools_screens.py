@@ -21,12 +21,17 @@ TITLES = {
 }  # where its frame ends
 
 
+def speech(rgb: np.ndarray) -> bool:
+    """Is there paper with someone's words on it?"""
+    paper = rgb[284:334, 200:440].astype(int)
+    pale = (paper.min(-1) > 170) & (paper[..., 0] > paper[..., 2] + 8)
+    return rgb.shape[:2] == SIZE and bool(pale.mean() > 0.7)
+
+
 def talking(rgb: np.ndarray) -> bool:
     """A conversation: the paper it's written on, or the black bars above and below."""
-    if rgb.shape[:2] == SIZE:
-        paper = rgb[284:334, 200:440].astype(int)
-        if ((paper.min(-1) > 170) & (paper[..., 0] > paper[..., 2] + 8)).mean() > 0.7:
-            return True
+    if speech(rgb):
+        return True
     bar = rgb.shape[0] // 12
     return bool(rgb[:bar].mean() < 4 and rgb[-bar // 2 :].mean() < 12 and rgb.mean() > 12)
 
@@ -100,6 +105,7 @@ class WayIn:
     def __init__(self, outputs: dict, grab, sleep, log) -> None:
         self.outputs, self.grab, self.sleep, self.log = outputs, grab, sleep, log
         self._step = 0
+        self.hopeless = False  # the voyage is stuck for good, so give it up
         self._way = 0  # of choosing on the sea map: the last one that did something
 
     # On the sea map: who, which way to push first, and how long to press.
@@ -110,6 +116,23 @@ class WayIn:
         ("blue", None, 1.5),
         ("blue", (1.0, 0.0), 1.5),
     )
+
+    def _give_up(self) -> None:
+        """End this voyage, which leads back to town. It's the line below Resume."""
+        self._tap("green", Action((0.0, 1.0)))
+        looks = []
+        for _ in range(8):
+            rgb = self.grab().rgb
+            line = max(float((rgb[y, 298:344].min(-1) > 130).mean()) for y in (265, 266, 267))
+            looks.append((screen(rgb) == "pause" and not resuming(rgb), line))
+            self.sleep(0.1)
+        if all(moved for moved, _ in looks) and max(line for _, line in looks) > 0.7:
+            self.log("the game is stuck for good: giving up this voyage")
+            self.hopeless = False
+            self._tap("green", press("interact"))
+        else:
+            self.log("couldn't make out Give Up, so pressing nothing")
+            self._tap("green", Action((0.0, -1.0)))
 
     def _choose(self) -> None:
         """Pick a destination. When nothing comes of it, try another way next time."""
@@ -161,6 +184,9 @@ class WayIn:
             for _ in range(8):  # the frame comes and goes
                 chosen = chosen or resuming(self.grab().rgb)
                 self.sleep(0.1)
+            if chosen and self.hopeless:
+                self._give_up()
+                return
             self.log("the game is paused: " + ("going on" if chosen else "looking for Resume"))
             self._tap("green", press("interact") if chosen else Action((0.0, -1.0)))
         elif where == "map":  # a neighbor of where we are is chosen already
