@@ -180,19 +180,32 @@ def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
         p = rgb[max(0, b - 8) : max(0, b + 14), max(0, a - 9) : max(0, a + 10)]
         if p.shape[0] < 20 or p.shape[1] < 15:
             continue
-        kind = "cannon" if float((p.max(-1) < 112).mean()) > 0.38 else "stand"
+        if y < 177:  # there it sticks out over the water, and its shield stays in sight
+            q = rgb[max(0, b - 29) : max(0, b - 17), max(0, a - 6) : a + 5].astype(np.int16)
+            there = q.size and float(((q.max(-1) < 125) & (q[..., 2] >= q[..., 0])).mean()) > 0.3
+            there = there or _lit(rgb, a, b - 32)
+        else:
+            there = float((p.max(-1) < 112).mean()) > 0.38
+        kind = "cannon" if there else "stand"
         foot = b + 9 if y < 177 else b - 11  # where to stand to use it
         out[kind].append((a / 640, foot / 360))
     return out
 
 
+def _lit(rgb: np.ndarray, x: int, y: int, high: int = 5) -> bool:
+    """A cannon's row of green lights, one for each shot it has. A sailor's head is green too, but
+    not in a flat, wide row."""
+    p = rgb[max(0, y - high) : max(0, y + high + 1), max(0, x - 18) : max(0, x + 18)]
+    r, g, b = (p[..., c].astype(np.int16) for c in range(3))
+    on = (g - r > 60) & (g > 110) & (g > b) & (g - b < 70)
+    return int(on.sum()) > 16
+
+
 def loaded(rgb: np.ndarray, at: tuple[float, float], shift: tuple[int, int] = (0, 0)) -> bool:
-    """Has the cannon on this stand got shots in it? It shows a row of green lights."""
+    """Has the cannon on this stand got shots in it?"""
     x, y = min(STANDS, key=lambda s: abs(s[0] + shift[0] - at[0] * 640) + abs(s[1] - at[1] * 360))
     x, y = x + shift[0], y + shift[1]
-    p = rgb[max(0, y - 18) : max(0, y + 18), max(0, x - 18) : max(0, x + 19)].astype(np.int16)
-    r, g, b = p[..., 0], p[..., 1], p[..., 2]
-    return int(((g - r > 60) & (g > 110) & (g > b) & (g - b < 70)).sum()) > 16
+    return _lit(rgb, x, y - 32) if y - shift[1] < 177 else _lit(rgb, x, y, 18)
 
 
 def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:

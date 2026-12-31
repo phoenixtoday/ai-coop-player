@@ -270,6 +270,7 @@ class Learner:
         self._goal_again = 0.0  # not going back to where we boarded before this time
         self._boarded = False  # in this game
         self._stepped_off = False
+        self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
@@ -850,8 +851,12 @@ class Learner:
         if self._docked:
             return []
         seen = fools_eyes.on_deck(rgb, self._shift)
+        if seen["shells"]:  # there's only one, so the other green thing is ammo in our hands
+            seen["generator"] = []
         if seen["generator"] or seen["shells"]:  # only now is there anything to shoot with
             seen |= fools_eyes.stands(rgb, self._shift)
+            if seen["cannon"]:
+                self._armed_until = self.clock() + 20
         return [Thing(kind, x, y) for kind, spots in seen.items() for x, y in spots]
 
     def _loose(self) -> list[Thing]:
@@ -1036,6 +1041,7 @@ class Learner:
             crab_at = fools_eyes.crab_anywhere(self.feed.grab().rgb)
             self.place_cannon(sailor, crab_at or sailor.at)
             return
+        target = self._target() if self._labelled else None
         if self._labelled and (ring := self._ring()):
             self.parry(ring)
             return
@@ -1045,8 +1051,10 @@ class Learner:
                     self.find(each)
             self.fight()
             return
-        if self._labelled and sailor is self.sailors[0] and (target := self._target()):
-            self.shoot(sailor, *target)
+        gunner = self.sailors[0]
+        leak = any(t.kind == "hole" for t in self._quick(self.feed.grab().rgb))
+        if target and gunner.tracker and (sailor is gunner or not leak):
+            self.shoot(gunner, *target)
             self._broke_off = False
             return
         if self._labelled:
@@ -1312,6 +1320,8 @@ class Learner:
         at = None if self._docked else crab(rgb)  # they come at sea; the pier is red as well
         if at and not fighting and at[1] < 0.235:
             return None  # behind the ship, throwing things. It rears up this high only in a fight
+        if at and self.clock() < self._armed_until and not 0.31 < at[1] < 0.66:
+            return None  # beside the ship, where a swing won't reach but a cannon will
         if at and any(math.dist(at, old) < 0.04 for old in self._scenery):
             return None
         return at
@@ -1346,7 +1356,10 @@ class Learner:
         if self._docked:
             return None
         rgb = self.feed.grab().rgb
+        self._quick(rgb)  # which notes whether there's a cannon
         at = fools_eyes.crab_anywhere(rgb)
+        if at and 0.31 < at[1] < 0.66:
+            return None  # it's on the ship
         guns = fools_eyes.stands(rgb, self._shift)["cannon"] if at else []
         guns = [gun for gun in guns if fools_eyes.loaded(rgb, gun, self._shift)]
         # One that points the right way, if there is one.
@@ -1389,10 +1402,14 @@ class Learner:
             return
         self.press(sailor, "interact")
         start = seen = self.clock()
-        hits, before, hit_at = 0, None, 0.0
+        hits, before, hit_at, warned = 0, None, 0.0, None
         while not self.stop() and self.clock() < start + 8:
             rgb, now = self.feed.grab().rgb, self.clock()
-            if screen(rgb) != "game" or self._ring(rgb) or self._crab(rgb):
+            if screen(rgb) != "game" or self._crab(rgb):
+                break
+            if warned is None and self._ring(rgb):
+                warned = now
+            if warned is not None and now > warned + 1.2:  # a ball takes 3 s or more to land
                 break
             if before is not None and now > hit_at + 0.5 and fools_eyes.struck(rgb, before):
                 hits, hit_at = hits + 1, now

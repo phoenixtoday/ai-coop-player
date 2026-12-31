@@ -484,8 +484,9 @@ def test_carries_the_cannon_across_and_shoots_the_crab(tmp_path):
             for i, (x, y) in enumerate(self.places):
                 rgb[y - 14 : y + 14, x - 10 : x + 10] = (150, 165, 200)
                 if i == self.gun and not self.carried:
-                    rgb[y - 8 : y + 14, x - 10 : x + 10] = (60, 75, 100)
-                    rgb[y - 12 : y - 8, x - 9 : x + 9] = (50, 160, 140)
+                    top = y - 29 if y < 177 else y - 8  # over the water, on the upper side
+                    rgb[top : top + 22, x - 10 : x + 10] = (60, 75, 100)
+                    rgb[top - 5 : top - 1, x - 9 : x + 9] = (50, 160, 140)
             x, y = int(self.x), int(self.y)
             rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
             if self.near() is not None and not self.manned:
@@ -546,3 +547,14 @@ def test_heads_for_the_wheel_at_the_dock_before_the_model_answers(tmp_path):
     learner.sailors[0].tracker = MoveTracker(0.5, 0.5)
     learner.spotter.frame = None
     assert {idea.thing for idea in learner.ideas(learner.sailors[0])} == {"wheel"}
+
+
+def test_sees_a_cannon_on_the_upper_side():
+    deck = np.full((360, 640, 3), (120, 195, 205), np.uint8)
+    deck[130:230, 150:490] = (203, 188, 184)
+    at = (281 / 640, 152 / 360)
+    assert not stands(deck)["cannon"] and not loaded(deck, at)
+    deck[114:134, 276:286] = (60, 75, 100)
+    assert len(stands(deck)["cannon"]) == 1 and not loaded(deck, at)
+    deck[109:113, 266:296] = (50, 170, 140)
+    assert loaded(deck, at)
