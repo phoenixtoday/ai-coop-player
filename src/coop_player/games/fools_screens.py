@@ -81,11 +81,13 @@ def menu_row(rgb: np.ndarray) -> str | None:
 
 
 def screen(rgb: np.ndarray) -> str:
-    """game, talk, map, pause, main, play, options, join, summary or unknown."""
+    """game, talk, question, map, pause, main, play, options, join, summary or unknown."""
     if rgb.shape[:2] != SIZE:
         return "unknown"
     if sea_map(rgb):
         return "map"
+    if asking(rgb):
+        return "question"
     if talking(rgb):
         return "talk"
     # The marks after the ship disappear with damage, so go by the ship itself and the purse.
@@ -200,6 +202,9 @@ class WayIn:
                 return
             self.log("the game is paused: " + ("going on" if chosen else "looking for Resume"))
             self._tap("green", press("interact") if chosen else Action((0.0, -1.0)))
+        elif where == "question":  # not one that we've brought up, so no
+            self.log("a question I didn't expect: no")
+            self._tap("blue", press("drop"))
         elif where == "map":  # a neighbor of where we are is chosen already
             self._choose()
         elif where == "summary":  # Continue. Escape would leave for the menu

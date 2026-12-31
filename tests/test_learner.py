@@ -827,3 +827,19 @@ def test_gives_up_a_voyage_only_when_it_is_hopeless():
         way.hopeless = hopeless
         way.step("pause")
         assert game.chosen == line and not way.hopeless
+
+
+def test_says_no_to_questions_it_did_not_ask():
+    pressed = []
+
+    class Pad:
+        def apply(self, action):
+            pressed.extend(action.buttons)
+
+    rgb = np.zeros((360, 640, 3), np.uint8)
+    rgb[154:206, 186:453] = (238, 232, 215)
+    rgb[199:212, 252:266], rgb[199:212, 357:371] = (221, 70, 125), (110, 235, 203)
+    assert screen(rgb) == "question"
+    way = WayIn({"green": Pad(), "blue": Pad()}, lambda: Frame(rgb, 0.0), lambda _: None, print)
+    way.step("question")
+    assert pressed == ["drop"]
