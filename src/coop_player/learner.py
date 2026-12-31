@@ -278,6 +278,9 @@ class Learner:
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
         self._reload_after = -math.inf
+        self._gunner: Sailor | None = None  # stays at a cannon, in a thread of its own
+        self._post: threading.Thread | None = None
+        self._relieved = False
         self._reloading = False  # which is worth more than one more ball put out
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
@@ -1082,11 +1085,12 @@ class Learner:
             crab_at = fools_eyes.crab_anywhere(self.feed.grab().rgb)
             self.place_cannon(sailor, crab_at or sailor.at)
             return
-        target = self._target() if self._labelled else None
+        target = self._target() if self._labelled and not self._gunner else None
         # One reloads for the other. When it fails, look after the ship for a while.
         if self._labelled and not target and self.clock() > self._reload_after:
-            if (empty := self._empty_gun()) and sailor.tracker:
-                if not self.reload(sailor, *empty):
+            hand = next((s for s in reversed(self.crew) if s.tracker), None)
+            if hand and (empty := self._empty_gun()):
+                if not self.reload(hand, *empty):
                     self._reload_after = self.clock() + 6
                 return
         if self._labelled and (ring := self._ring()):
@@ -1195,6 +1199,7 @@ class Learner:
 
     def fight(self, seconds: float = 12.0) -> None:
         """Both go to the crab and swing until it's gone. Which way to swing is learned."""
+        self._relieve()
         for sailor in self.sailors:
             if sailor.held != "empty":  # full hands can't swing
                 self.press(sailor, "drop")
@@ -1266,7 +1271,8 @@ class Learner:
     def parry(self, ring: tuple[float, float]) -> None:
         """Hold a swing beside the ring until the glowing ball has landed, then let go to send it
         back at the crab. Only a ball that's seen flying off counts."""
-        for sailor in self.sailors:
+        crew = self.crew
+        for sailor in crew:
             if sailor.held != "empty":
                 self.press(sailor, "drop")
                 sailor.held = "empty"
@@ -1306,12 +1312,12 @@ class Learner:
                 break  # we got it in the air
             elif now - shown > 4:  # we may be hiding it from ourselves
                 break
-            for sailor in self.sailors:
+            for sailor in crew:
                 if sailor.tracker:
                     sailor.tracker.update(rgb)
             self._know(rgb)
             late = landed is not None and now - landed > FUSE - 0.7
-            for sailor in self.sailors:
+            for sailor in crew:
                 me, let_go = sailor.name, False
                 if me in held:
                     ready = now - held[me] >= CHARGE
@@ -1326,7 +1332,7 @@ class Learner:
                     held[me] = now
                 sailor.output.apply(act)
             self.sleep(0.03)
-        for sailor in self.sailors:
+        for sailor in crew:
             sailor.output.release_all()
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
             sailor.stuck = 1
@@ -1522,24 +1528,68 @@ class Learner:
         if not self._do_there(sailor, gun, "interact", manned):
             self.log(f"CANNON: {sailor.name} couldn't take it")
             return
-        start = seen = self.clock()
-        shots = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
-        hits, before, hit_at, warned = 0, None, 0.0, None
-        while not self.stop() and self.clock() < start + 8:
+        self._gunner = sailor
+        if self.clock is time.monotonic:  # the other one goes on meanwhile
+            self._post = threading.Thread(target=self._stay_at_gun, args=(sailor, gun, at))
+            self._post.daemon = True
+            self._post.start()
+        else:
+            self._stay_at_gun(sailor, gun, at)
+
+    def _stay_at_gun(self, sailor: Sailor, gun, at) -> None:
+        start = self.clock()
+        shots = left = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
+        hits, why = 0, "told to"
+        try:
+            hits, why = self._gunnery(sailor, gun, at)
+            left = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
+        except FeedStalled:
+            why = "the picture stopped"
+        finally:
+            sailor.output.release_all()
+            try:
+                self.press(sailor, "drop")  # or we stay at the cannon
+                self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+            except FeedStalled:
+                pass
+            sailor.stuck = 1
+            self._gunner = None
+        if self._labelled and hits:
+            self.lessons.learn("shoot the cannon", good=hits)
+        self.log(
+            f"CANNON: {sailor.name} shot for {self.clock() - start:.1f} s, {hits} hits, "
+            f"lights {shots} to {left}, left because {why}"
+        )
+
+    def _gunnery(self, sailor: Sailor, gun, at) -> tuple[int, str]:
+        """Shoot at the crab for as long as that makes sense. The other one brings more shells."""
+        start = seen = lit = played = self.clock()
+        hits, before, hit_at, away = 0, None, 0.0, None
+        alone = self._post is None  # then nobody does anything else meanwhile
+        while not self.stop() and not self._relieved:
+            if alone and self.clock() > start + 8:
+                break
             rgb, now = self.feed.grab().rgb, self.clock()
-            if not self._playing(rgb) or self._crab(rgb):
-                break
-            if warned is None and self._ring(rgb):
-                warned = now
-            if warned is not None and now > warned + 1.2:  # a ball takes 3 s or more to land
-                break
+            if screen(rgb) == "game":
+                played = now
+            elif now > played + 0.8:
+                return hits, "the game paused"
+            if self._crab(rgb):
+                return hits, "the crab came aboard"
             if before is not None and now > hit_at + 0.5 and fools_eyes.struck(rgb, before):
                 hits, hit_at = hits + 1, now
             if new := fools_eyes.crab_anywhere(rgb):
                 at, seen, before = new, now, rgb
                 self._foe, self._foe_seen = new, now
-            if now > seen + 4 or (at[1] < 0.49) != (gun[1] < 0.49):
-                break
+            if fools_eyes.loaded(rgb, gun, self._shift):
+                lit = now
+            elif now > lit + 15:
+                return hits, "there are no shells"
+            away = (away or now) if (at[1] < 0.49) != (gun[1] < 0.49) else None
+            if away and now > away + 1:
+                return hits, "the crab is on the other side"
+            if now > seen + 10:
+                return hits, "the crab is gone"
             dx, dy = (at[0] - gun[0]) * 16 / 9, at[1] - gun[1]
             size = math.hypot(dx, dy) or 1.0
             aim = (dx / size, dy / size)
@@ -1549,17 +1599,20 @@ class Learner:
             # The mouse aims for a keyboard. The walking keys would make us step away.
             sailor.output.apply(Action(buttons=buttons, aim=aim, point=at))
             self.sleep(0.04)
-        sailor.output.release_all()
-        left = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
-        self.press(sailor, "drop")  # or we stay at the cannon
-        self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
-        sailor.stuck = 1
-        if self._labelled and hits:
-            self.lessons.learn("shoot the cannon", good=hits)
-        self.log(
-            f"CANNON: {sailor.name} shot for {self.clock() - start:.1f} s, {hits} hits, "
-            f"lights {shots} to {left}"
-        )
+        return hits, "told to"
+
+    @property
+    def crew(self) -> list[Sailor]:
+        """Whoever isn't busy at a cannon."""
+        return [s for s in self.sailors if s is not self._gunner]
+
+    def _relieve(self) -> None:
+        """Call the gunner back."""
+        self._relieved = True
+        if self._post:
+            self._post.join(3)
+            self._post = None
+        self._relieved = False
 
     def _look_at_hands(self, sailor: Sailor) -> None:
         """If the thing we think we hold lies somewhere else, we don't hold it."""
@@ -1688,12 +1741,14 @@ class Learner:
             while not self.stop():
                 try:
                     self.check_progress()
-                    self.turn(self.sailors[n % len(self.sailors)])
+                    crew = self.crew
+                    self.turn(crew[n % len(crew)])
                 except FeedStalled as exc:
                     self.log(f"waiting: {exc}")
                     self.sleep(0.5)
                 n += 1
         finally:
+            self._relieve()
             for sailor in self.sailors:
                 sailor.output.apply(IDLE)
                 sailor.output.release_all()
