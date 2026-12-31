@@ -7,7 +7,7 @@ import numpy as np
 
 from coop_player.capture import Frame
 from coop_player.games.base import Thing
-from coop_player.games.fools_eyes import crab
+from coop_player.games.fools_eyes import crab, on_deck
 from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
@@ -306,3 +306,15 @@ def test_presses_what_the_label_says_and_learns_where_there_is_none(tmp_path):
     assert deck.plank is None
     assert any("use plank" in key for key in learner.lessons.counts)
     assert not any("pick_up" in key for key in learner.lessons.counts)
+
+
+def test_sees_holes_and_planks_at_once():
+    deck = np.full((360, 640, 3), (214, 197, 193), np.uint8)
+    assert on_deck(deck) == {"hole": [], "plank": []}
+    deck[152:166, 318:334] = (70, 65, 78)
+    deck[172:182, 376:394] = (160, 135, 128)
+    seen = on_deck(deck)
+    (hx, hy), (px, py) = seen["hole"][0], seen["plank"][0]
+    assert abs(hx * 640 - 326) < 4 and abs(hy * 360 - 159) < 4
+    assert abs(px * 640 - 385) < 5 and abs(py * 360 - 177) < 4
+    assert len(seen["hole"]) == len(seen["plank"]) == 1

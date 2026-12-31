@@ -29,6 +29,7 @@ from .companion.memory import default_path
 from .controls import IDLE, Action
 from .explore import CELL, Atlas, Chart, MoveTracker, Sight, Views, moving, scrolled
 from .feed import FeedStalled
+from .games import fools_eyes
 from .games.base import Thing
 from .games.fools_eyes import SLACK, WIDE, crab, health, ship_shift
 from .games.fools_labels import labels
@@ -241,6 +242,7 @@ class Learner:
         self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
         self._labelled = False
+        self._broke_off = False
         self._shift = (0, 0)  # how far the ship is from its usual place on screen
         self._dock_noted = -math.inf
         self._goal_again = 0.0  # not going back to where we boarded before this time
@@ -332,6 +334,10 @@ class Learner:
             frame, now = self.feed.grab(), self.clock()
             if screen(frame.rgb) != "game":
                 sailor.output.release_all()
+                return False
+            if self._labelled and self._aboard and self._crab(frame.rgb):
+                sailor.output.release_all()
+                self._broke_off = True
                 return False
             sailor.tracker.update(frame.rgb)
             height, width = frame.rgb.shape[:2]
@@ -767,7 +773,27 @@ class Learner:
         if shift is None:
             return []  # we're somewhere else by now
         dx, dy = shift[0] / now.shape[1], shift[1] / now.shape[0]
-        return [t._replace(x=t.x + dx, y=t.y + dy) for t in self.spotter.things]
+        things = [t._replace(x=t.x + dx, y=t.y + dy) for t in self.spotter.things]
+        if self._labelled and self._aboard:  # code sees these at once, and invents nothing
+            things = [t for t in things if t.kind not in ("hole", "plank")] + self._quick(now)
+        return things
+
+    def _quick(self, rgb: np.ndarray) -> list[Thing]:
+        if self._docked:
+            return []
+        seen = fools_eyes.on_deck(rgb, self._shift)
+        return [Thing(kind, x, y) for kind, spots in seen.items() for x, y in spots]
+
+    def _see_hands(self, sailor: Sailor) -> None:
+        """A plank that hangs at a sailor's chest is being carried."""
+        x, y = sailor.at
+        for t in self._quick(self.feed.grab().rgb):
+            if t.kind == "plank" and abs(t.x - x) * 640 < 18 and 13 < (y - t.y) * 360 < 46:
+                if sailor.held != "plank":
+                    sailor.held, sailor.took = "plank", self.clock()
+                return
+        if sailor.held == "plank" and self.clock() > sailor.took + 1.5:
+            sailor.held = "empty"
 
     def on_deck(self) -> bool:
         """On the ship. Holds until the view moves away, whatever may hide the deck."""
@@ -775,7 +801,7 @@ class Learner:
         shift = ship_shift(now, WIDE if self._aboard else SLACK)
         if shift is not None:
             self._labelled = True  # this is the real game, which says what can be done
-            docked = max(map(abs, shift)) > 12
+            docked = fools_eyes.docked(now, shift)
             if self._docked and not docked and self._aboard:
                 self._docked = False
                 self.moved_on("we set sail")
@@ -882,14 +908,18 @@ class Learner:
                     self.find(each)
             self.fight()
             return
-        self._look_at_hands(sailor)
+        if self._labelled:
+            self._see_hands(sailor)
+        else:
+            self._look_at_hands(sailor)
         idea = self.choose(sailor)
         idea.t = self.clock()
         reached = True
         if idea.command != "drop":
             close = self.CLOSE * (3 if idea.command == "attack" else 1)
             reached = self.walk(sailor, idea.at, close)
-        if self.stop():
+        if self.stop() or self._broke_off:  # the crab is here, which matters more
+            self._broke_off = False
             return
         if reached and idea.command == "use" and not self._read_label(sailor, idea):
             idea.result = "nothing to do there"
@@ -997,7 +1027,7 @@ class Learner:
         for sailor in self.sailors:
             sailor.output.release_all()
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
-            sailor.stuck = 2  # in the scuffle we lost count of where we are
+            sailor.stuck = 1  # we may have lost count of where we are in the scuffle
         hurt = max(0, before - health(self.feed.grab().rgb))
         if not gone and hurt < 8:
             if last is None or not self.on_deck():

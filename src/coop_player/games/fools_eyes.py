@@ -30,6 +30,7 @@ def health(rgb: np.ndarray) -> int:
 
 STANDS = ((281, 143), (351, 143), (281, 211), (351, 211))
 DECK = ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))
+WATER = ((250, 262), (390, 262), (150, 85), (560, 160), (420, 100))  # around the ship
 SLACK = (56, 40)  # how far from its place in a battle the ship may be, such as at the dock
 WIDE = (120, 100)  # the same, if we know we're aboard but someone is still on the pier
 
@@ -60,7 +61,8 @@ def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, in
         return total
 
     stands, deck = count(blue, STANDS), count(pale, DECK)
-    ys, xs = np.nonzero((stands >= 3) & (deck >= 4))
+    water = (b > r + 30) & (b > 90)
+    ys, xs = np.nonzero((stands >= 3) & (deck >= 4) & (count(water, WATER) >= 3))
     if not len(ys):
         return None
     dx, dy = (xs - wide) * 4, (ys - high) * 4
@@ -70,3 +72,57 @@ def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, in
 
 def on_ship(rgb: np.ndarray) -> bool:
     return ship_shift(rgb) is not None
+
+
+def _share(mask: np.ndarray, high: int, wide: int) -> np.ndarray:
+    """How much of the window around each pixel is set."""
+    sums = np.zeros((mask.shape[0] + 1, mask.shape[1] + 1), np.int32)
+    sums[1:, 1:] = mask.cumsum(0).cumsum(1)
+    total = sums[high:, wide:] - sums[:-high, wide:] - sums[high:, :-wide] + sums[:-high, :-wide]
+    out = np.zeros(mask.shape, np.float32)
+    top, left = high // 2, wide // 2
+    out[top : top + total.shape[0], left : left + total.shape[1]] = total / (high * wide)
+    return out
+
+
+def _spots(share: np.ndarray, least: float, apart: int, most: int = 4) -> list[tuple[int, int]]:
+    share, found = share.copy(), []
+    while len(found) < most and share.max() >= least:
+        best = share >= share.max() - 0.02
+        ys, xs = np.nonzero(best)
+        near = np.hypot(ys - ys[0], xs - xs[0]) < apart
+        y, x = int(ys[near].mean()), int(xs[near].mean())
+        found.append((x, y))
+        share[max(0, y - apart) : y + apart + 1, max(0, x - apart) : x + apart + 1] = 0
+    return found
+
+
+def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
+    """Holes and planks on the deck, as shares of the picture. Quicker than the model, and it
+    doesn't make things up."""
+    left, top, right, bottom = 160 + shift[0], 128 + shift[1], 470 + shift[0], 206 + shift[1]
+    left, top = max(0, left), max(0, top)
+    p = rgb[top:bottom, left:right].astype(np.int16)
+    if p.shape[0] < 30 or p.shape[1] < 60:
+        return {"hole": [], "plank": []}
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    dark = (r < 100) & (g < 95) & (b < 105) & (abs(r - b) < 25)
+    wood = (r > 95) & (r < 188) & (r - g >= 13) & (r - g < 50) & (r - b >= 14) & (g - b < 30)
+    pier = _share(wood, 25, 25) > 0.55  # boards all over, rather than one plank
+    out = {}
+    for kind, spots in (
+        ("hole", _spots(_share(dark, 11, 13), 0.86, 14)),
+        ("plank", _spots(np.where(pier, 0, _share(wood, 7, 9)), 0.68, 14)),
+    ):
+        out[kind] = [((x + left) / 640, (y + top) / 360) for x, y in spots]
+    return out
+
+
+def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
+    """Is the red pier behind the ship?"""
+    left, top = 296 + shift[0], max(0, 100 + shift[1])
+    p = rgb[top : max(0, 128 + shift[1]), left : left + 44].reshape(-1, 3).astype(np.int16)
+    if len(p) < 300:
+        return False
+    r, g, b = p[:, 0], p[:, 1], p[:, 2]
+    return float(((r > 70) & (r - g > 18) & (r - b > 5)).mean()) > 0.5
