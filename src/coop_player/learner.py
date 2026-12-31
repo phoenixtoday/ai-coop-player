@@ -30,7 +30,7 @@ from .controls import IDLE, Action
 from .explore import CELL, Atlas, Chart, MoveTracker, Sight, Views, moving, scrolled
 from .feed import FeedStalled
 from .games.base import Thing
-from .games.fools_eyes import crab, health, on_ship
+from .games.fools_eyes import crab, health, ship_shift
 from .games.fools_screens import WayIn, screen
 from .vision import _blur
 
@@ -236,6 +236,7 @@ class Learner:
         self._pictured = -math.inf
         self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
+        self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
         self._heard: list[np.ndarray] = []  # first lines of this game's conversations
@@ -700,8 +701,9 @@ class Learner:
     def on_deck(self) -> bool:
         """On the ship. Holds until the view moves away, whatever may hide the deck."""
         now = self.feed.grab().rgb
-        if on_ship(now):
-            self._deck = now
+        shift = ship_shift(now)
+        if shift is not None:
+            self._deck, self._docked = now, max(map(abs, shift)) > 12
             return True
         shift = None if self._deck is None else scrolled(self._deck, now)
         if shift is None or math.hypot(*shift) >= 12:
@@ -890,7 +892,7 @@ class Learner:
             last = at or last
             if at is None:
                 if now - seen > 0.7:
-                    gone = True
+                    gone = self.on_deck()  # rather than us having left it
                     break
                 for sailor in self.sailors:
                     sailor.output.apply(IDLE)
@@ -907,7 +909,9 @@ class Learner:
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
             sailor.stuck = 2  # in the scuffle we lost count of where we are
         hurt = max(0, before - health(self.feed.grab().rgb))
-        if not gone and hurt < 8 and last:
+        if not gone and hurt < 8:
+            if last is None or not self.on_deck():
+                return
             self.log("   that wasn't a crab, so I'll leave it alone")
             self._scenery.append(last)
             return
@@ -921,7 +925,7 @@ class Learner:
         )
 
     def _crab(self, rgb: np.ndarray) -> tuple[float, float] | None:
-        at = crab(rgb)
+        at = None if self._docked else crab(rgb)  # they come at sea; the pier is red as well
         if at and any(math.dist(at, old) < 0.04 for old in self._scenery):
             return None
         return at

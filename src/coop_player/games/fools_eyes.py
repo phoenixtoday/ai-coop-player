@@ -28,16 +28,36 @@ def health(rgb: np.ndarray) -> int:
     return int((rgb[22:34, 39:62].min(-1) > 200).sum())
 
 
-def on_ship(rgb: np.ndarray) -> bool:
-    """The ship at its place in the middle: its blue stands and its pale deck, where they belong."""
+STANDS = ((281, 143), (351, 143), (281, 211), (351, 211))
+DECK = ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))
+SLACK = (56, 40)  # how far from its place in a battle the ship may be, such as at the dock
+
+
+def ship_shift(rgb: np.ndarray) -> tuple[int, int] | None:
+    """How far the ship we're on is from its usual place, in pixels. None if we aren't on it.
+
+    Goes by the blue stands and the pale deck. Sailors or a crab may hide one or two.
+    """
     if rgb.shape[:2] != SIZE:
-        return False
+        return None
+    small = rgb.reshape(90, 4, 160, 4, 3).mean((1, 3))
+    small = (
+        small + np.roll(small, 1, 0) + np.roll(small, 1, 1) + np.roll(small, (1, 1), (0, 1))
+    ) / 4
+    r, b = small[..., 0], small[..., 2]
+    blue = (b > r + 15) & (b > 90) & (b < 215)
+    pale = (r > 150) & (r - b >= 0) & (r - b < 45)
+    best = None
+    for dy in range(-SLACK[1], SLACK[1] + 1, 4):
+        for dx in range(-SLACK[0], SLACK[0] + 1, 4):
+            stands = sum(blue[(y + dy + 2) // 4, (x + dx + 2) // 4] for x, y in STANDS)
+            deck = sum(pale[(y + dy + 2) // 4, (x + dx + 2) // 4] for x, y in DECK)
+            if stands >= 3 and deck >= 4:
+                rank = (-(stands + deck), abs(dx) + abs(dy))
+                if best is None or rank < best[0]:
+                    best = rank, (dx, dy)
+    return best[1] if best else None
 
-    def color(x: int, y: int) -> np.ndarray:
-        return rgb[y - 5 : y + 6, x - 5 : x + 6].reshape(-1, 3).mean(0)
 
-    stands = [color(x, y) for x in (281, 351) for y in (143, 211)]
-    deck = [color(*at) for at in ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))]
-    blue = sum(c[2] > c[0] + 15 and 90 < c[2] < 215 for c in stands)
-    pale = sum(c[0] > 150 and 0 <= c[0] - c[2] < 45 for c in deck)
-    return blue >= 3 and pale >= 4  # sailors or a crab may hide one or two
+def on_ship(rgb: np.ndarray) -> bool:
+    return ship_shift(rgb) is not None
