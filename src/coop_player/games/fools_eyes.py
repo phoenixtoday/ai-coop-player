@@ -257,6 +257,13 @@ def coming(rgb: np.ndarray, ring: tuple[float, float]) -> float | None:
     return float(np.hypot(xs * 2 - ring[0] * 640, ys * 2 - ring[1] * 360).min())
 
 
+def glitter(rgb: np.ndarray, at: tuple[float, float]) -> int:
+    """How many pixels sparkle there, as around a thing in the water that can be harpooned."""
+    x, y = round(at[0] * 640), round(at[1] * 360)
+    p = rgb[max(0, y - 14) : y + 14, max(0, x - 14) : x + 14].astype(np.int16)
+    return int(((p[..., 1] > 200) & (p[..., 1] > p[..., 0] + 8)).sum())
+
+
 def struck(rgb: np.ndarray, before: np.ndarray) -> bool:
     """Has the crab just been hit? Its whole body goes pale for a moment, right where it was."""
     old, new = before[:264:2, ::2].astype(np.int16), rgb[:264:2, ::2].astype(np.int16)

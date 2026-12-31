@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import random
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -623,3 +624,23 @@ def test_the_glow_of_a_damaged_ship_is_nobody():
     deck[110:130, 350:372] = (148, 120, 162)
     x, y = sailors(deck)["green"]
     assert abs(x * 640 - 361) < 8 and abs(y * 360 - 120) < 8
+
+
+def test_harpoons_only_what_two_looks_agree_on(tmp_path):
+    learner = make(tmp_path, Deck())
+    sea = np.full((360, 640, 3), (120, 180, 193), np.uint8)
+    sea[95:105, 505:515] = (200, 250, 235)
+    box, prey = Thing("harpoons", 0.3, 0.44), Thing("tendril", 510 / 640, 100 / 360)
+
+    learner.spotter = SimpleNamespace(looks=0, frame=None, things=[])
+
+    def look(*things):
+        learner.spotter.things, learner.spotter.frame = list(things), Frame(sea, 0.0)
+        learner.spotter.looks += 1
+        return learner._catch()
+
+    assert look(box, prey) is None, "one look isn't enough"
+    assert look(box, prey) == (box[1:], prey[1:])
+    assert look(Thing("harpoons", 0.06, 0.12), prey) is None, "that's a rock"
+    assert look(box, Thing("tendril", 0.4, 0.3)) is None, "nothing glitters there"
+    assert look(box, prey) is None

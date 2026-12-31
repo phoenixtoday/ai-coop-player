@@ -49,6 +49,8 @@ LOOK_FOR = {
     "paddles": "paddle wheel at the back",  # only here so it isn't taken for the helm
     "arrow": "small yellow arrow pointing down",
     "enemy": "sea monster",
+    "harpoons": "black bucket with metal spikes",
+    "tendril": "sparkling green tentacle in the water",
     "pier": "red wooden pier leading to the water",
     "ship": "wooden ship on the water",
     "stairs": "wide stone staircase",
@@ -75,6 +77,13 @@ USED = ("shells", "cannon", "stand", "plate", "hole")  # never to be picked up f
 PURPOSE = {"plank": "hole", "generator": "plate", "cannon": "stand", "ammo": "cannon"}
 FETCHED = ("plank", "generator")  # what code can tell to be in someone's hands
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
+# Ways to harpoon something. The game doesn't say, so the best one is learned.
+HARPOON = {
+    "fetch one, then fire": (True, "fire"),
+    "fetch one, then the other button": (True, "roll"),
+    "fire": (False, "fire"),
+    "the other button": (False, "roll"),
+}
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
 # Ways to swing at what climbs aboard: seconds pressed, seconds between. The best one is learned.
@@ -279,6 +288,9 @@ class Learner:
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
         self._reload_after = -math.inf
+        self._caught: list[tuple] = []  # what the last looks said about something to harpoon
+        self._caught_look = 0
+        self._harpoon_after = -math.inf
         self._gunner: Sailor | None = None  # stays at a cannon, in a thread of its own
         self._post: threading.Thread | None = None
         self._relieved = False
@@ -781,7 +793,7 @@ class Learner:
         return out
 
     def ideas(self, sailor: Sailor) -> list[Try]:
-        skip = {"marker", "arrow", "paddles"} | LANDMARKS
+        skip = {"marker", "arrow", "paddles", "harpoons", "tendril"} | LANDMARKS
         things = [t for t in self.seen() if t.kind not in skip]
         if self._docked and all(t.kind != "wheel" for t in things):
             # The model may not have answered yet, and a random spot can lead back up the pier.
@@ -1102,6 +1114,9 @@ class Learner:
                 if each.tracker is None and not self.stop():
                     self.find(each)
             self.fight()
+            return
+        if self._labelled and (catch := self._catch()):
+            self.harpoon(self.sailors[0], *catch)
             return
         gunner = self.sailors[0]
         leak = any(t.kind == "hole" for t in self._quick(self.feed.grab().rgb))
@@ -1541,27 +1556,108 @@ class Learner:
         sailor.held = "empty"
         return done
 
-    def shoot(self, sailor: Sailor, gun, at) -> None:
-        """Use a loaded cannon. If it points the wrong way, carry it across first."""
+    def _man(self, sailor: Sailor, gun, at) -> tuple[float, float] | None:
+        """Take a cannon, to use it on what's over there. If it points the wrong way, carry it
+        across first. Returns where it stands, or None if that didn't work."""
         if sailor.held != "empty":
             self.press(sailor, "drop")
             sailor.held = "empty"
         if (gun[1] < 0.49) != (at[1] < 0.49):
             if not self._do_there(sailor, gun, "pick_up", lambda: not self._gun_at(gun)):
                 self.log(f"CANNON: {sailor.name} couldn't lift it")
-                return
+                return None
             sailor.held, sailor.took = "cannon", self.clock()
             self.log(f"CANNON: {sailor.name} carries it to the other side")
             # Whoever put it there now hides it from view, so go by where it was put.
             gun = self.place_cannon(sailor, at)
             if gun is None or (gun[1] < 0.49) != (at[1] < 0.49):
-                return
+                return None
 
         def manned() -> bool:  # then the game no longer offers to use it
             return not self._label(sailor, "interact")
 
         if not self._do_there(sailor, gun, "interact", manned):
             self.log(f"CANNON: {sailor.name} couldn't take it")
+            return None
+        return gun
+
+    def _catch(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """The harpoons and what to use them on. The model sees such things everywhere, so go by
+        two looks that agree, at places where they can be."""
+        if self._docked or self._gunner or self.spotter.frame is None:
+            return None
+        if self.spotter.looks != self._caught_look:
+            self._caught_look = self.spotter.looks
+            things = self.spotter.things
+            box = [t[1:] for t in things if t.kind == "harpoons" and 0.25 < t.x < 0.34]
+            box = [at for at in box if 0.38 < at[1] < 0.5]
+            prey = [t[1:] for t in things if t.kind == "tendril"]
+            seen = self.spotter.frame.rgb
+            prey = [at for at in prey if fools_eyes.glitter(seen, at) > 30]
+            self._caught = [*self._caught[-1:], (box[0], prey[0]) if box and prey else None]
+        if len(self._caught) < 2 or None in self._caught or self.clock() < self._harpoon_after:
+            return None
+        (_, before), (box, prey) = self._caught
+        return (box, prey) if math.dist(before, prey) < 0.04 else None
+
+    def harpoon(self, sailor: Sailor, box, prey) -> None:
+        """Try to harpoon something in the water. How is learned."""
+        way = max(HARPOON, key=lambda w: self.lessons.guess(f"harpoon: {w}"))
+        fetch, button = HARPOON[way]
+        self._harpoon_after = self.clock() + 3
+        guns = fools_eyes.stands(self.feed.grab().rgb, self._shift)["cannon"]
+        if not guns:
+            return
+        gun = min(guns, key=lambda g: (g[1] < 0.49) != (prey[1] < 0.49))
+        if sailor.held != "empty":
+            self.press(sailor, "drop")
+            sailor.held = "empty"
+        if fetch:
+            offered = "interact" if self._offer_at(sailor, box, "interact") else "pick_up"
+            if not self._do_there(sailor, box, offered, lambda: not self._label(sailor, offered)):
+                self.log(f"HARPOON ({way}): {sailor.name} got none, offered {offered}")
+                return
+            self.log(f"HARPOON ({way}): {sailor.name} took one, by {offered}")
+            if not self._do_there(sailor, gun, "interact", lambda: True):
+                self.log(f"HARPOON ({way}): {sailor.name} couldn't load it")
+                return
+        if not (gun := self._man(sailor, gun, prey)):
+            return
+        self._gunner, caught = sailor, False
+        try:
+            dx, dy = (prey[0] - gun[0]) * 16 / 9, prey[1] - gun[1]
+            size = math.hypot(dx, dy) or 1.0
+            aim, start, gone = (dx / size, dy / size), self.clock(), None
+            while self.clock() < start + 8 and not self.stop() and not caught:
+                rgb, now = self.feed.grab().rgb, self.clock()
+                if self._crab(rgb) or self._ring(rgb):
+                    break
+                # Aim first, then a long press, in case it has to be pulled in.
+                down = now > start + 0.8 and (now - start - 0.8) % 2.0 < 1.6
+                buttons = frozenset({button}) if down else frozenset()
+                sailor.output.apply(Action(buttons=buttons, aim=aim, point=prey))
+                if fools_eyes.glitter(rgb, prey) < 15 and screen(rgb) == "game":
+                    gone = gone or now
+                    caught = now > gone + 1.0
+                else:
+                    gone = None
+                self.sleep(0.04)
+        finally:
+            sailor.output.release_all()
+            self.press(sailor, "drop")
+            self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+            sailor.stuck, self._gunner = 1, None
+        self.lessons.learn(f"harpoon: {way}", good=4 * int(caught), bad=int(not caught))
+        self.log(f"HARPOON ({way}): {'GOT IT' if caught else 'it is still there'}")
+        if caught:
+            self._caught = []
+
+    def _offer_at(self, sailor: Sailor, spot, command: str) -> bool:
+        return self.walk(sailor, spot, self.CLOSE) and self._label(sailor, command)
+
+    def shoot(self, sailor: Sailor, gun, at) -> None:
+        """Use a loaded cannon, for as long as that makes sense."""
+        if not (gun := self._man(sailor, gun, at)):
             return
         self._gunner = sailor
         if self.clock is time.monotonic:  # the other one goes on meanwhile
