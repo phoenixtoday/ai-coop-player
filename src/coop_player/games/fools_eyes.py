@@ -70,6 +70,7 @@ def health(rgb: np.ndarray) -> int:
     return int((rgb[22:34, 39:62].min(-1) > 200).sum())
 
 
+PEDESTALS = ((248, 177), (315, 177), (384, 177))  # the round ones along the middle
 STANDS = ((281, 143), (351, 143), (281, 211), (351, 211))
 DECK = ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))
 WATER = ((250, 262), (390, 262), (150, 85), (560, 160), (420, 100))  # around the ship
@@ -140,13 +141,13 @@ def _spots(share: np.ndarray, least: float, apart: int, most: int = 4) -> list[t
 
 
 def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
-    """Holes and planks on the deck, as shares of the picture. Quicker than the model, and it
-    doesn't make things up."""
+    """Holes, planks and the seashell generator on the deck, as shares of the picture. Quicker than
+    the model, and it doesn't make things up."""
     left, top, right, bottom = 160 + shift[0], 128 + shift[1], 470 + shift[0], 206 + shift[1]
     left, top = max(0, left), max(0, top)
     p = rgb[top:bottom, left:right].astype(np.int16)
     if p.shape[0] < 30 or p.shape[1] < 60:
-        return {"hole": [], "plank": []}
+        return {"hole": [], "plank": [], "generator": [], "shells": []}
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     dark = (r < 100) & (g < 95) & (b < 105) & (abs(r - b) < 25)
     wood = (r > 95) & (r < 188) & (r - g >= 13) & (r - g < 50) & (r - b >= 14) & (g - b < 30)
@@ -157,6 +158,16 @@ def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]
         ("plank", _spots(np.where(pier, 0, _share(wood, 7, 9)), 0.68, 14)),
     ):
         out[kind] = [((x + left) / 640, (y + top) / 360) for x, y in spots]
+    # The seashell generator: something to carry until it stands on a pedestal, then to take from.
+    teal = (g - r > 26) & (g - b > 1) & (g > 65) & (g < 195) & (r < 125)
+    teal[: max(0, 143 + shift[1] - top), : max(0, 232 + shift[0] - left)] = False  # her dress
+    out["generator"], out["shells"] = [], []
+    for x, y in _spots(_share(teal, 7, 9), 0.55, 14, most=2):
+        x, y = x + left, y + top + 11  # its foot
+        placed = any(
+            abs(x - shift[0] - a) < 13 and -22 < y - shift[1] - b < 8 for a, b in PEDESTALS
+        )
+        out["shells" if placed else "generator"].append((x / 640, y / 360))
     return out
 
 

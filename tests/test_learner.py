@@ -6,6 +6,7 @@ import random
 import numpy as np
 
 from coop_player.capture import Frame
+from coop_player.controls import Action
 from coop_player.explore import MoveTracker
 from coop_player.games.base import Thing
 from coop_player.games.fools_eyes import crab, landing, on_deck, sailors
@@ -297,8 +298,13 @@ def test_presses_what_the_label_says_and_learns_where_there_is_none(tmp_path):
         def grab(self, wait=None):
             frame = super().grab()
             if self.plank and abs(self.x - self.plank[0]) < 30:
-                label(frame.rgb, int(self.x) + 22, int(self.y), "right")
+                label(frame.rgb, int(self.x) + 22, int(self.y), "left")
             return frame
+
+        def apply(self, action):
+            if "carry_cannon" in action.buttons:  # what "Pick Up" stands for
+                action = Action(action.move, frozenset({"interact"}))
+            super().apply(action)
 
     deck = Labelled()
     learner = make(tmp_path, deck)
@@ -311,7 +317,7 @@ def test_presses_what_the_label_says_and_learns_where_there_is_none(tmp_path):
 
 def test_sees_holes_and_planks_at_once():
     deck = np.full((360, 640, 3), (214, 197, 193), np.uint8)
-    assert on_deck(deck) == {"hole": [], "plank": []}
+    assert not any(on_deck(deck).values())
     deck[152:166, 318:334] = (70, 65, 78)
     deck[172:182, 376:394] = (160, 135, 128)
     seen = on_deck(deck)
@@ -419,3 +425,14 @@ def test_sees_the_crab_at_the_bow_too():
     assert crab(ship) is None
     ship[100:125, 440:480] = (150, 118, 100)  # a plank
     assert crab(ship) is None
+
+
+def test_knows_the_generator_and_whether_it_stands_on_a_pedestal():
+    deck = np.full((360, 640, 3), (203, 188, 184), np.uint8)
+    assert on_deck(deck)["generator"] == on_deck(deck)["shells"] == []
+    deck[144:153, 185:197] = (90, 160, 145)
+    x, y = on_deck(deck)["generator"][0]
+    assert abs(x * 640 - 191) < 5 and abs(y * 360 - 159) < 6
+    deck[144:153, 185:197] = (203, 188, 184)
+    deck[158:167, 309:321] = (90, 160, 145)
+    assert on_deck(deck)["shells"] and not on_deck(deck)["generator"]

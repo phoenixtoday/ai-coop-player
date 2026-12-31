@@ -68,7 +68,9 @@ ASHORE = (
 )  # fewer, so quicker
 ON_DECK = tuple(k for k in LOOK_FOR if k not in LANDMARKS)
 EXACT = {"plank", "ammo", "hole"}
-CARRIED = {"plank", "ammo", "cannon"}
+CARRIED = {"plank", "ammo", "cannon", "generator"}
+SEEN_BY_CODE = ("hole", "plank", "generator", "shells")
+FETCHED = ("plank", "generator")  # what code can tell to be in someone's hands
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
@@ -259,7 +261,7 @@ class Learner:
         self._mapped = 0
         self._labelled = False
         self._broke_off = False
-        self._lay: list[tuple[float, float]] = []  # where planks were lying at the last look
+        self._lay: list[Thing] = []  # what was lying around at the last look
         self._ring_began = self._ring_until = -math.inf
         self._ring_at = (0.0, 0.0)
         self._shift = (0, 0)  # how far the ship is from its usual place on screen
@@ -797,6 +799,9 @@ class Learner:
         """The game says beside us which button does something here. False if it says nothing."""
         for _ in range(5):  # it fades in
             found = labels(self.feed.grab().rgb, (sailor.at[0], sailor.at[1] - 0.06))
+            if idea.thing in FETCHED and sailor.held == "empty":
+                # Someone to talk to may stand beside it, with a label as well.
+                found = [f for f in found if f.command == "pick_up"]
             if found:
                 idea.command = found[0].command
                 if idea.command == "pick_up":
@@ -817,7 +822,7 @@ class Learner:
         dx, dy = shift[0] / now.shape[1], shift[1] / now.shape[0]
         things = [t._replace(x=t.x + dx, y=t.y + dy) for t in self.spotter.things]
         if self._labelled and self._aboard:  # code sees these at once, and invents nothing
-            things = [t for t in things if t.kind not in ("hole", "plank")] + self._quick(now)
+            things = [t for t in things if t.kind not in SEEN_BY_CODE] + self._quick(now)
         return things
 
     def _quick(self, rgb: np.ndarray) -> list[Thing]:
@@ -826,8 +831,9 @@ class Learner:
         seen = fools_eyes.on_deck(rgb, self._shift)
         return [Thing(kind, x, y) for kind, spots in seen.items() for x, y in spots]
 
-    def _planks(self) -> list[tuple[float, float]]:
-        return [(t.x, t.y) for t in self._quick(self.feed.grab().rgb) if t.kind == "plank"]
+    def _loose(self) -> list[Thing]:
+        """What can be picked up, wherever it is now."""
+        return [t for t in self._quick(self.feed.grab().rgb) if t.kind in FETCHED]
 
     @staticmethod
     def _beside(sailor: Sailor, spot: tuple[float, float]) -> bool:
@@ -835,28 +841,40 @@ class Learner:
         return abs(spot[0] - x) * 640 < 34 and -30 < (spot[1] - y) * 360 < 16
 
     def _see_hands(self, sailor: Sailor) -> None:
-        """A plank beside a sailor is being carried if none was lying at that place before."""
-        planks, now = self._planks(), self.clock()
-        near = [p for p in planks if self._beside(sailor, p)]
-        lying = [p for p in near if any(math.dist(p, old) < 0.02 for old in self._lay)]
-        if near and not lying and sailor.held != "plank":
-            sailor.held, sailor.took = "plank", now
-        elif sailor.held != "empty" and now > sailor.took + (1.5 if sailor.held == "plank" else 8):
+        """A thing beside a sailor is being carried if none was lying at that place before."""
+        loose, now = self._loose(), self.clock()
+        near = [t for t in loose if self._beside(sailor, t[1:])]
+
+        def lay(t: Thing) -> bool:
+            return any(old.kind == t.kind and math.dist(old[1:], t[1:]) < 0.02 for old in self._lay)
+
+        carried = [t for t in near if not lay(t)]
+        if carried and sailor.held != carried[0].kind:
+            sailor.held, sailor.took = carried[0].kind, now
+        elif sailor.held != "empty" and now > sailor.took + (1.5 if sailor.held in FETCHED else 8):
             if not near:
                 sailor.held = "empty"
-        self._lay = [p for p in planks if p not in near or p in lying]
+        self._lay = [t for t in loose if t not in carried]
 
-    def _after_use(self, sailor: Sailor, idea: Try, before: list[tuple[float, float]]) -> None:
+    def _after_use(self, sailor: Sailor, idea: Try, before: list[Thing]) -> None:
         """Did what we did put something in our hands, or take it out of them?"""
-        planks = self._planks()
+        loose = self._loose()
+        changed = idea.result.startswith("changed")
         if idea.command == "pick_up":
-            was = [p for p in before if self._beside(sailor, p)]
-            if any(all(math.dist(p, new) > 0.012 for new in planks) for p in was):
-                sailor.held, sailor.took, sailor.fetched = "plank", self.clock(), idea.key
-        elif sailor.held != "empty" and idea.result.startswith("changed"):
+            gone = [
+                t for t in before
+                if self._beside(sailor, t[1:])
+                and all(new.kind != t.kind or math.dist(t[1:], new[1:]) > 0.012 for new in loose)
+            ]  # fmt: skip
+            took = gone[0].kind if gone else "cannon" if changed and idea.thing == "cannon" else ""
+            if took:
+                sailor.held, sailor.took, sailor.fetched = took, self.clock(), idea.key
+        elif sailor.held != "empty" and changed:
             sailor.held = "empty"
+        elif changed and idea.thing == "shells":
+            sailor.held, sailor.took, sailor.fetched = "ammo", self.clock(), idea.key
         if sailor.held == "empty":
-            self._lay = planks
+            self._lay = loose
 
     def on_deck(self) -> bool:
         """On the ship. Holds until the view moves away, whatever may hide the deck."""
@@ -913,6 +931,11 @@ class Learner:
                     return self.lessons.guess(idea.key) * 0.7**again * 0.5**walls * 6
                 if idea.thing == "plank" and sailor.held == "empty" and not carried:
                     return self.lessons.guess(idea.key) * 0.7**again * 0.5**walls * 4
+            if self._labelled and fetch:  # what doesn't stand on a pedestal gets lost
+                if idea.thing == "plate" and sailor.held == "generator":
+                    return self.lessons.guess(idea.key) * 0.6**again * 0.5**walls * 6
+                if idea.thing == "generator" and sailor.held == "empty":
+                    return self.lessons.guess(idea.key) * 0.6**again * 0.5**walls * 4
             push = (3.0 if sailor.held != "empty" else 1.5) if goal else 2.0 if bring else 1.0
             return self.lessons.guess(idea.key) * 0.5**again * 0.3**walls * push
 
@@ -1010,7 +1033,7 @@ class Learner:
             exact = idea.command != "attack" and idea.thing in EXACT and sailor.held == "empty"
             exact = exact or (idea.command == "interact" and idea.thing == "hole")
             where, r = (idea.at, 11) if exact else (here, None)
-            lay = self._planks() if self._labelled else []
+            lay = self._loose() if self._labelled else []
             quiet, before = self.window(where, r=r), self.window(where, r=r)
             hands = self.window(sailor.at) if exact and sailor.held != "empty" else None
             aim = None
