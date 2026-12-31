@@ -255,3 +255,18 @@ def test_drives_off_a_crab(tmp_path):
     assert sum(good for good, _ in learner.lessons.counts.values()) == 2
     deck.hits = 0
     assert crab(deck.grab().rgb) and not crab(Deck().grab().rgb)
+
+
+def test_leaves_a_red_thing_alone_that_never_does_anything(tmp_path):
+    class Dock(Deck):
+        def grab(self, wait=None):
+            frame = super().grab()
+            frame.rgb[100:125, 300:360] = (120, 60, 75)
+            return frame
+
+    dock = Dock()
+    learner = make(tmp_path, dock)
+    assert learner.find(learner.sailors[0]) and learner._crab(dock.grab().rgb)
+    learner.fight()
+    assert learner._crab(dock.grab().rgb) is None
+    assert not any("fight" in key for key in learner.lessons.counts)

@@ -234,6 +234,7 @@ class Learner:
         self._heading = (1, 0)
         self._bumps = 0
         self._pictured = -math.inf
+        self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
@@ -587,6 +588,7 @@ class Learner:
     def new_game(self) -> None:
         self._game_began, self._from_start = self.clock(), True
         self._heard, self._aboard, self._last_cell = [], False, None
+        self._scenery = []
         for chart in (self.island, self.chart):
             chart.here_now, chart.search = set(), None
             for sight in chart.sights:
@@ -607,10 +609,13 @@ class Learner:
             self.island.seconds.append(took)
         if self.placed:
             chart.goal = self._last_cell
+        led_here = set()
         for s in chart.sights:  # which landmarks lead somewhere is worth knowing
             near = math.dist(s.cell, self._last_cell) <= 6
             if near:
-                self.lessons.learn(f"walk to {s.kind}", good=3)
+                led_here.add(s.kind)
+        for kind in sorted(led_here):
+            self.lessons.learn(f"walk to {kind}", good=3)
         chart.duds = [d for d in chart.duds if math.dist(d[1], self._last_cell) > 6]
         self.atlas.save()
 
@@ -763,6 +768,8 @@ class Learner:
             return
         self._talked = False
         ashore = not self.on_deck()
+        if ashore and self._aboard and not self.views.locate(self.feed.grab().rgb):
+            ashore = False  # out at sea the ship isn't always at its usual place
         self.spotter.kinds = ASHORE if ashore else ON_DECK
         if not ashore and not self._aboard:
             self.boarded()
@@ -778,7 +785,7 @@ class Learner:
         if ashore:
             self.explore(sailor)
             return
-        if crab(self.feed.grab().rgb):
+        if self._crab(self.feed.grab().rgb):
             for each in self.sailors:
                 if each.tracker is None and not self.stop():
                     self.find(each)
@@ -866,13 +873,14 @@ class Learner:
         way = max(SWINGS, key=lambda w: self.lessons.guess(f"fight: {w}"))
         down, pause = SWINGS[way]
         before, start = health(self.feed.grab().rgb), self.clock()
-        seen, gone, swings = start, False, 0
+        seen, gone, swings, last = start, False, 0, None
         while self.clock() < start + seconds and not self.stop():
             rgb, now = self.feed.grab().rgb, self.clock()
             if screen(rgb) != "game":
                 gone = screen(rgb) == "talk"
                 break
-            at = crab(rgb)
+            at = self._crab(rgb)
+            last = at or last
             if at is None:
                 if now - seen > 0.7:
                     gone = True
@@ -891,7 +899,12 @@ class Learner:
             sailor.output.release_all()
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
             sailor.stuck = 2  # in the scuffle we lost count of where we are
-        lost = max(0, before - health(self.feed.grab().rgb)) if gone else before
+        hurt = max(0, before - health(self.feed.grab().rgb))
+        if not gone and hurt < 8 and last:
+            self.log("   that wasn't a crab, so I'll leave it alone")
+            self._scenery.append(last)
+            return
+        lost = hurt if gone else before
         good = gone and lost < 8
         self.lessons.learn(f"fight: {way}", good=2 * int(good), bad=int(not good))
         took = self.clock() - start
@@ -899,6 +912,12 @@ class Learner:
             f"FIGHT ({way}): {'drove it off' if gone else 'it stayed'} in {took:.1f} s, "
             f"{'no harm done' if lost < 8 else 'the ship was hurt'}"
         )
+
+    def _crab(self, rgb: np.ndarray) -> tuple[float, float] | None:
+        at = crab(rgb)
+        if at and any(math.dist(at, old) < 0.04 for old in self._scenery):
+            return None
+        return at
 
     def _toward(self, sailor: Sailor, rgb: np.ndarray, at, swinging: bool) -> Action:
         """One tick of a fight: get beside the crab, press against the railing and swing."""
