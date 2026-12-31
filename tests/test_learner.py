@@ -1,6 +1,7 @@
 """The self-playing loop, on a tiny pretend deck instead of the game."""
 
 import json
+import math
 import random
 
 import numpy as np
@@ -9,7 +10,7 @@ from coop_player.capture import Frame
 from coop_player.controls import Action
 from coop_player.explore import MoveTracker
 from coop_player.games.base import Thing
-from coop_player.games.fools_eyes import crab, landing, on_deck, sailors, stands
+from coop_player.games.fools_eyes import crab, landing, loaded, on_deck, sailors, stands
 from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
@@ -460,3 +461,67 @@ def test_takes_from_the_generator_rather_than_lifting_it(tmp_path):
     for thing, command in (("shells", "interact"), ("generator", "pick_up")):
         idea = Try("use", thing, me.at, "k")
         assert learner._read_label(me, idea) and idea.command == command
+
+
+def test_carries_the_cannon_across_and_shoots_the_crab(tmp_path):
+    """The cannon points down, and the crab stands above the ship."""
+
+    class Gun(Deck):
+        gun, carried, manned, shots = 3, False, False, 0
+        places = ((281, 143), (351, 143), (281, 211), (351, 211))
+        was = frozenset()
+
+        def near(self):
+            spots = [(x, 152 if y < 177 else 200) for x, y in self.places]
+            far = [math.hypot(self.x - x, self.y - y) for x, y in spots]
+            return far.index(min(far)) if min(far) < 22 else None
+
+        def grab(self, wait=None):
+            rgb = BOARDS.copy()
+            rgb[110:230, 150:490] = (203, 188, 184)
+            rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
+            rgb[60:84, 290:330] = (150, 108, 118)
+            for i, (x, y) in enumerate(self.places):
+                rgb[y - 14 : y + 14, x - 10 : x + 10] = (150, 165, 200)
+                if i == self.gun and not self.carried:
+                    rgb[y - 8 : y + 14, x - 10 : x + 10] = (60, 75, 100)
+                    rgb[y - 12 : y - 8, x - 9 : x + 9] = (50, 160, 140)
+            x, y = int(self.x), int(self.y)
+            rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
+            if self.near() is not None and not self.manned:
+                label(rgb, x + 22, y, "right")
+                if not self.carried and self.near() == self.gun:
+                    label(rgb, x - 18, y, "left")
+            return Frame(rgb, self.now)
+
+        def apply(self, action):
+            new, self.was = action.buttons - self.was, action.buttons
+            here = self.near()
+            if "carry_cannon" in new and here == self.gun:
+                self.carried = True
+            elif "interact" in new and here is not None:
+                if self.carried:
+                    self.gun, self.carried = here, False
+                elif here == self.gun:
+                    self.manned = True
+            elif "drop" in new:
+                self.manned = False
+            elif "fire" in new and self.manned and self.gun < 2:
+                self.shots += 1
+            self.action = Action() if self.manned else action
+
+        def release_all(self):
+            self.was = frozenset()
+            super().release_all()
+
+    deck = Gun()
+    deck.plank = None
+    learner = make(tmp_path, deck)
+    learner._labelled = learner._aboard = True
+    me = learner.sailors[0]
+    me.tracker = MoveTracker(deck.x / 640, deck.y / 360 - me.FEET)
+    assert loaded(deck.grab().rgb, (351 / 640, 200 / 360))
+    for _ in range(4):
+        if target := learner._target():
+            learner.shoot(me, *target)
+    assert deck.gun in (0, 1) and deck.shots > 5 and not deck.manned

@@ -379,7 +379,8 @@ class Learner:
             if screen(frame.rgb) != "game":
                 sailor.output.release_all()
                 return False
-            if self._labelled and self._aboard and (self._crab(frame.rgb) or self._ring(frame.rgb)):
+            danger = self._labelled and self._aboard and sailor.held != "cannon"
+            if danger and (self._crab(frame.rgb) or self._ring(frame.rgb)):
                 sailor.output.release_all()
                 self._broke_off = True
                 return False
@@ -1012,6 +1013,10 @@ class Learner:
         if ashore:
             self.explore(sailor)
             return
+        if self._labelled and sailor.held == "cannon":  # it's lost if it isn't on a stand
+            crab_at = fools_eyes.crab_anywhere(self.feed.grab().rgb)
+            self.place_cannon(sailor, crab_at or sailor.at)
+            return
         if self._labelled and (ring := self._ring()):
             self.parry(ring)
             return
@@ -1020,6 +1025,10 @@ class Learner:
                 if each.tracker is None and not self.stop():
                     self.find(each)
             self.fight()
+            return
+        if self._labelled and sailor is self.sailors[0] and (target := self._target()):
+            self.shoot(sailor, *target)
+            self._broke_off = False
             return
         if self._labelled:
             self._see_hands(sailor)
@@ -1303,6 +1312,90 @@ class Learner:
         buttons = frozenset({"fire"}) if near and swinging else frozenset()
         # On a controller the walking stick also aims, so aim only while the blow falls.
         return Action(move, buttons, aim=aim if buttons else None, point=at)
+
+    def _label(self, sailor: Sailor, command: str) -> bool:
+        """Does the game offer this here?"""
+        for _ in range(6):  # it fades in
+            near = (sailor.at[0], sailor.at[1] - 0.06)
+            if any(f.command == command for f in labels(self.feed.grab().rgb, near)):
+                return True
+            self.sleep(0.1)
+        return False
+
+    def _target(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """A loaded cannon, and the enemy to use it on."""
+        if self._docked:
+            return None
+        rgb = self.feed.grab().rgb
+        at = fools_eyes.crab_anywhere(rgb)
+        guns = fools_eyes.stands(rgb, self._shift)["cannon"] if at else []
+        guns = [gun for gun in guns if fools_eyes.loaded(rgb, gun, self._shift)]
+        # One that points the right way, if there is one.
+        return (min(guns, key=lambda g: (g[1] < 0.49) != (at[1] < 0.49)), at) if guns else None
+
+    def place_cannon(self, sailor: Sailor, near: tuple[float, float]):
+        """Put down the cannon we carry, on the enemy's side of the ship. Returns where."""
+        free = fools_eyes.stands(self.feed.grab().rgb, self._shift)["stand"]
+        side = [s for s in free if (s[1] < 0.49) == (near[1] < 0.49)]
+        for spot in sorted(side, key=lambda s: abs(s[0] - near[0])) or free:
+            if self.walk(sailor, spot, self.CLOSE) and self._label(sailor, "interact"):
+                self.press(sailor, "interact")
+                sailor.held = "empty"
+                self.log(f"CANNON: {sailor.name} put it at {spot[0]:.2f}, {spot[1]:.2f}")
+                return spot
+        self.log(f"CANNON: {sailor.name} found no place for it")
+        sailor.held = "empty"  # perhaps we don't carry it after all
+        return None
+
+    def shoot(self, sailor: Sailor, gun, at) -> None:
+        """Use a loaded cannon. If it points the wrong way, carry it across first."""
+        if sailor.held != "empty":
+            self.press(sailor, "drop")
+            sailor.held = "empty"
+        if not self.walk(sailor, gun, self.CLOSE):
+            return
+        if (gun[1] < 0.49) != (at[1] < 0.49):
+            if not self._label(sailor, "pick_up"):
+                return
+            self.press(sailor, "pick_up")
+            sailor.held, sailor.took = "cannon", self.clock()
+            self.log(f"CANNON: {sailor.name} carries it to the other side")
+            self.sleep(0.3)
+            # Whoever put it there now hides it from view, so go by where it was put.
+            gun = self.place_cannon(sailor, at)
+            if gun is None or (gun[1] < 0.49) != (at[1] < 0.49):
+                return
+            self.sleep(0.3)
+        if not self._label(sailor, "interact"):
+            return
+        self.press(sailor, "interact")
+        start = seen = self.clock()
+        hits, before, hit_at = 0, None, 0.0
+        while not self.stop() and self.clock() < start + 8:
+            rgb, now = self.feed.grab().rgb, self.clock()
+            if screen(rgb) != "game" or self._ring(rgb) or self._crab(rgb):
+                break
+            if before is not None and now > hit_at + 0.5 and fools_eyes.struck(rgb, before):
+                hits, hit_at = hits + 1, now
+            if new := fools_eyes.crab_anywhere(rgb):
+                at, seen, before = new, now, rgb
+            if now > seen + 1.5 or (at[1] < 0.49) != (gun[1] < 0.49):
+                break
+            dx, dy = (at[0] - gun[0]) * 16 / 9, at[1] - gun[1]
+            size = math.hypot(dx, dy) or 1.0
+            aim = (dx / size, dy / size)
+            # Aim first, then a shot about every half second.
+            fire = now > start + 0.5 and (now - start) % 0.5 < 0.2
+            buttons = frozenset({"fire"}) if fire else frozenset()
+            sailor.output.apply(Action(aim, buttons, aim=aim, point=at))
+            self.sleep(0.04)
+        sailor.output.release_all()
+        self.press(sailor, "drop")  # or we stay at the cannon
+        self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+        sailor.stuck = 1
+        if self._labelled and hits:
+            self.lessons.learn("shoot the cannon", good=hits)
+        self.log(f"CANNON: {sailor.name} shot for {self.clock() - start:.1f} s, {hits} hits")
 
     def _look_at_hands(self, sailor: Sailor) -> None:
         """If the thing we think we hold lies somewhere else, we don't hold it."""

@@ -185,6 +185,15 @@ def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
     return out
 
 
+def loaded(rgb: np.ndarray, at: tuple[float, float], shift: tuple[int, int] = (0, 0)) -> bool:
+    """Has the cannon on this stand got shots in it? It shows a row of green lights."""
+    x, y = min(STANDS, key=lambda s: abs(s[0] + shift[0] - at[0] * 640) + abs(s[1] - at[1] * 360))
+    x, y = x + shift[0], y + shift[1]
+    p = rgb[max(0, y - 18) : max(0, y + 18), max(0, x - 18) : max(0, x + 19)].astype(np.int16)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    return int(((g - r > 60) & (g > 110) & (g > b) & (g - b < 70)).sum()) > 16
+
+
 def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
     """Is the red pier behind the ship?"""
     left, top = 296 + shift[0], max(0, 100 + shift[1])
