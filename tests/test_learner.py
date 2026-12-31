@@ -24,7 +24,7 @@ from coop_player.games.fools_eyes import (
     stands,
 )
 from coop_player.games.fools_labels import labels
-from coop_player.games.fools_screens import WayIn, screen, talking
+from coop_player.games.fools_screens import WayIn, screen, shop, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
 
 
@@ -877,3 +877,34 @@ def test_an_unknown_view_is_the_sea_only_after_sailing(tmp_path):
         learner._aboard, learner._sailing, learner._docked = True, sailing, False
         learner.turn(learner.sailors[0])
         assert learner._aboard is aboard
+
+
+def test_leaves_the_shop_and_learns_the_way_out(tmp_path):
+    class Stall(Deck):
+        """Only walking off to the left leads out."""
+
+        left = 0.0
+
+        def grab(self):
+            frame = super().grab()
+            if self.left < 1.0:
+                for a, b in ((148, 233), (238, 318), (325, 405), (411, 493)):
+                    frame.rgb[45:148, a:b] = (250, 243, 220)
+            return frame
+
+        def sleep(self, seconds):
+            super().sleep(seconds)
+            pushed = self.action and self.action.move[0] < -0.99 and self.left < 1.0
+            self.left = self.left + seconds if pushed or self.left >= 1.0 else 0.0
+
+    good = "leave the shop: the bridge on the left"
+    for seed in range(4):
+        stall = Stall()
+        assert shop(stall.grab().rgb) and not shop(Deck().grab().rgb)
+        learner = make(tmp_path, stall)
+        learner.lessons.rng.seed(seed)
+        for _ in range(12):
+            if shop(stall.grab().rgb):
+                learner.leave_shop()
+        assert not shop(stall.grab().rgb)
+    assert learner.lessons.counts[good][0] == 4

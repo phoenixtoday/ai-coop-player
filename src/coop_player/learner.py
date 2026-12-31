@@ -33,7 +33,7 @@ from .games import fools_eyes
 from .games.base import Thing
 from .games.fools_eyes import SLACK, WIDE, crab, health, ship_shift
 from .games.fools_labels import labels
-from .games.fools_screens import WayIn, screen, speech
+from .games.fools_screens import WayIn, screen, shop, speech
 from .vision import _blur
 
 # What we call a thing, and the plain words with which the model finds it. The wording matters:
@@ -82,6 +82,12 @@ HARPOON = {
     "fetch one, then both buttons": (True, True),
     "one button": (False, False),
     "fetch one, then one button": (True, False),
+}
+# Ways out of the cook's shop: where to stand first, and which way to walk from there.
+SHOP_EXITS = {
+    "the steps below": ((0.5, 0.78), (0.0, 1.0)),
+    "the bridge on the left": ((0.2, 0.62), (-1.0, 0.0)),
+    "the right": ((0.75, 0.65), (1.0, 0.0)),
 }
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
@@ -524,6 +530,14 @@ class Learner:
             frame, now = self.feed.grab(), self.clock()
             if screen(frame.rgb) != "game":
                 break
+            if shop(frame.rgb):  # it leads nowhere, so don't come this way again
+                self._halt()
+                for cell in route[:1]:
+                    chart.walls.add(cell)
+                if lure:
+                    self._dud(chart, lure)
+                sailor.tracker = sailor.before = None
+                return
             sailor.tracker.update(frame.rgb)
             if sailor.tracker.lost:
                 self.log("   the scene jumped")
@@ -631,6 +645,32 @@ class Learner:
             f"{sailor.name}: explored to {self.cell(sailor) if sailor.tracker else 'a dead end'}, "
             f"{len(chart.here_now)} places seen, {len(chart.walls)} walls"
         )
+
+    def leave_shop(self) -> None:
+        """Walk both sailors out of the cook's shop, and learn which way out works."""
+        way = max(SHOP_EXITS, key=lambda w: self.lessons.guess(f"leave the shop: {w}"))
+        spot, push = SHOP_EXITS[way]
+        inside = lambda: shop(self.feed.grab().rgb)  # noqa: E731
+        for sailor in self.sailors:
+            if not inside():
+                break
+            self.hold(sailor, Action((1.0, 0.0)), 1.2)  # out from behind the cards
+            if self.find(sailor):
+                if sailor.at[1] < 0.6:  # around the end of the table
+                    self.walk(sailor, (0.7, sailor.at[1]), 0.05)
+                    self.walk(sailor, (0.7, 0.68), 0.05)
+                self.walk(sailor, spot, 0.04)
+        end = self.clock() + 4
+        while inside() and self.clock() < end and not self.stop():
+            for sailor in self.sailors:
+                sailor.output.apply(Action(push))
+            self.sleep(0.05)
+        self._halt()
+        out = not inside() and screen(self.feed.grab().rgb) in ("game", "unknown")
+        self.lessons.learn(f"leave the shop: {way}", good=int(out), bad=int(not out))
+        self.log(f"SHOP: leaving by {way}: {'we are out' if out else 'still in it'}")
+        for sailor in self.sailors:
+            sailor.tracker = sailor.before = None
 
     def _in_circles(self, sailor: Sailor) -> bool:
         """If we've been around one spot for a while, look again who and where we are, and then go
@@ -1097,6 +1137,9 @@ class Learner:
             if sailor.glimpse and sailor.tracker and sailor.stuck >= 2:
                 near = math.dist(sailor.glimpse, (sailor.tracker.x, sailor.tracker.y))
                 sailor.stuck = 1 if near < 0.01 else sailor.stuck  # we do know where we are
+        if ashore and shop(self.feed.grab().rgb):
+            self.leave_shop()
+            return
         if sailor.tracker is None or sailor.stuck >= 2:
             if not self.find(sailor):
                 self.sleep(0.3)

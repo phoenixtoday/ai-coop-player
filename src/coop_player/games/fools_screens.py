@@ -59,6 +59,17 @@ def resuming(rgb: np.ndarray) -> bool:
     return bool(lines.mean(1).min() > 0.8)
 
 
+def shop(rgb: np.ndarray) -> bool:
+    """The cook's stall in town: four price cards side by side, which hide who is behind them."""
+    if rgb.shape[:2] != SIZE:
+        return False
+    row = rgb[60:66].astype(int)
+    pale = (row.min(-1) > 190) & (row[..., 0] > row[..., 2] + 8)
+    cards = [pale[:, a:b].mean() for a, b in ((152, 229), (239, 314), (329, 401), (415, 489))]
+    gaps = [pale[:, x : x + 3].mean() for x in (233, 320, 407)]
+    return bool(min(cards) > 0.8 and max(gaps) < 0.3)
+
+
 def asking(rgb: np.ndarray) -> bool:
     """The question "Are you sure?" on paper in the middle, with a pink No and a teal Yes."""
     p = rgb[190:216, 180:460].astype(int)
