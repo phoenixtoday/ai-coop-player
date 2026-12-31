@@ -1753,6 +1753,11 @@ class Learner:
             done = took and self._do_there(sailor, gun, "interact", filled)
             if not done:  # or our hands stay full, and we can't take any more
                 self.press(sailor, "drop")
+            elif not self._gunner or self._gunner is not sailor:
+                # The game offers a cannon to whoever stands closest, so make room for the gunner.
+                away = (0.9, 1.0 if self._upper(gun) else -1.0)
+                self.hold(sailor, Action((away[0] * 0.7, away[1] * 0.7)), 0.45)
+                sailor.output.release_all()
         finally:
             self._reloading = False
         if self._labelled:
@@ -1765,9 +1770,8 @@ class Learner:
     def _man(self, sailor: Sailor, gun, at) -> tuple[float, float] | None:
         """Take a cannon, to use it on what's over there. If it points the wrong way, carry it
         across first. Returns where it stands, or None if that didn't work."""
-        if sailor.held != "empty":
-            self.press(sailor, "drop")
-            sailor.held = "empty"
+        self.press(sailor, "drop")  # whatever we believe, as nothing works with full hands
+        sailor.held = "empty"
         if self._upper(gun) != self._upper(at):
             if not self._do_there(sailor, gun, "pick_up", lambda: not self._gun_at(gun)):
                 self.log(f"CANNON: {sailor.name} couldn't lift it")

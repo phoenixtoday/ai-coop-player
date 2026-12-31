@@ -1042,3 +1042,14 @@ def test_does_not_learn_the_light_from_a_picture_that_fades_in(monkeypatch):
     assert fools_eyes._known_deck is None
     ship_shift(swamp())
     assert tuple(fools_eyes._known_deck) == (145, 166, 98)
+
+
+def test_makes_room_for_the_gunner_after_loading(tmp_path, monkeypatch):
+    learner = make(tmp_path, Deck())
+    walked = []
+    monkeypatch.setattr(learner, "_do_there", lambda *_: True)
+    monkeypatch.setattr(learner, "hold", lambda sailor, action, seconds: walked.append(action.move))
+    assert learner.reload(learner.sailors[0], (0.44, 0.42), (0.5, 0.5))
+    assert walked[-1][1] > 0, "away from the upper railing"
+    assert learner.reload(learner.sailors[0], (0.44, 0.56), (0.5, 0.5))
+    assert walked[-1][1] < 0

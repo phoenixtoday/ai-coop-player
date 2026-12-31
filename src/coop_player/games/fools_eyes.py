@@ -160,6 +160,12 @@ def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple
     fish[_glow(rgb)[top : top + p.shape[0], left : left + p.shape[1]]] = False
     for mask in (fish, face, hair):
         blank(mask, 166, 96, 200, 128)  # Clarity glows
+    if strange:  # a totem's beam has the color of hair, but goes from top to bottom
+        beam = _share(((b > r + 25) & (g > r + 25) & (g > 90)), 61, 5) > 0.8
+        beam = beam.any(0)
+        for off in (-6, 6):
+            beam = beam | np.roll(beam, off)
+        face[:, beam] = hair[:, beam] = False
     out = {}
     for name, mask, high, least in (
         ("green", fish, 9, 0.5),
