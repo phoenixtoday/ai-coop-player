@@ -385,7 +385,7 @@ def test_learns_when_to_send_the_ball_back(tmp_path):
         battle.sleep(0.01)
         learner.parry(learner._ring())
     counts = {k: v for k, v in learner.lessons.counts.items() if "it lands" in k}
-    assert max(counts, key=lambda k: counts[k][0]) == "let go 0.25 s before it lands", log
+    assert max(counts, key=lambda k: counts[k][0]) == "let go 0.3 s before it lands", log
     assert sum("HIT THE CRAB" in line for line in log[-10:]) >= 8, log
 
 

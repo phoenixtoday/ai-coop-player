@@ -74,9 +74,15 @@ BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
 # Ways to swing at what climbs aboard: seconds pressed, seconds between. The best one is learned.
 SWINGS = {"quick": (0.08, 0.17), "steady": (0.1, 0.4), "held": (0.6, 0.15)}
-# A swing that was held long enough sends the ball back; a quick one only puts it out. When to let
-# go, in seconds from when the ball lands, is learned.
-RELEASE = {"0.45 s before": -0.45, "0.25 s before": -0.25, "as": 0.0, "0.3 s after": 0.3}
+# A swing that was held long enough and let go while the ball is still in the air sends it back.
+# Once it has landed, a swing only puts it out. When to let go, in seconds from when it lands, is
+# learned.
+RELEASE = {
+    "0.6 s before": -0.6,
+    "0.45 s before": -0.45,
+    "0.3 s before": -0.3,
+    "0.15 s before": -0.15,
+}
 SPEED = 190  # pixels a second that the ball flies
 CHARGE = 1.0  # seconds
 FUSE = 2.75  # seconds from when it lands to when it blows a hole in the deck

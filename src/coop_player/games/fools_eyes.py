@@ -198,7 +198,11 @@ def struck(rgb: np.ndarray, before: np.ndarray) -> bool:
     body &= _share(body, 9, 11) > 0.42
     if body.sum() < 40:
         return False
-    light = [(p[..., 0] > 195) & (p[..., 1] > 150) & (p[..., 2] > 165) for p in (old, new)]
+    # Pinkish, unlike the splash when it dives.
+    light = [
+        (p[..., 0] > 195) & (p[..., 1] > 150) & (p[..., 2] > 165) & (p[..., 0] - p[..., 1] > 5)
+        for p in (old, new)
+    ]
     pale = light[1] & ~light[0]
     ys, xs = np.nonzero(body)
     # It may rear up as it's hit.
