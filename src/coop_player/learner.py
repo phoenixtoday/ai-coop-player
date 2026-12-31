@@ -304,6 +304,7 @@ class Learner:
         self._wheel_after = -math.inf
         self._reloading = False  # which is worth more than one more ball put out
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
+        self._goal_before: tuple[int, int] | None = None
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
@@ -779,7 +780,7 @@ class Learner:
         if self._from_start:
             self.island.seconds.append(took)
         if self.placed:
-            chart.goal = self._last_cell
+            self._goal_before, chart.goal = chart.goal, self._last_cell
         led_here = set()
         for s in chart.sights:  # which landmarks lead somewhere is worth knowing
             near = math.dist(s.cell, self._last_cell) <= 6
@@ -794,6 +795,9 @@ class Learner:
         """Back on land. On deck nobody counted from the island's start, so forget those counts."""
         self.log("   stepped off the ship")
         self._stepped_off = True
+        if self._goal_before:  # perhaps we never were aboard, so go by where it was before
+            self.chart.goal, self._goal_before = self._goal_before, None
+            self.atlas.save()
         for each in self.sailors:
             each.tracker = each.before = None
 
@@ -1010,6 +1014,7 @@ class Learner:
             docked = fools_eyes.docked(now, shift)
             if self._docked and not docked and self._aboard:
                 self._docked = False
+                self._goal_before = None
                 self.moved_on("we set sail")
             self._deck, self._docked, self._shift = now, docked, shift
             self._sailing = self._sailing or not docked

@@ -207,7 +207,8 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
     deck = at(DECK)
     # A deck full of holes and beasts is hard to recognize, but its color stays the same.
     if _known_deck is not None and (
-        (np.abs(deck - _known_deck).max(1) < 20).sum() >= 2 or _tinted_shift(rgb) is not None
+        (np.abs(deck - _known_deck).max(1) < 20).sum() >= 2
+        or _tinted_shift(rgb, _known_deck) is not None
     ):
         return DECK_COLOR / _known_deck
     color = np.median(deck, axis=0)
@@ -220,21 +221,24 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
     gain = DECK_COLOR / np.maximum(color, 1)
     if darker < 2 or apart < 4 or np.ptp(gain) < 0.25:
         return None
-    _known_deck = np.maximum(color, 1)
+    color = np.maximum(color, 1)
+    if _tinted_shift(rgb, color) != (0, 0):  # sand is even as well, but has no cannon stands
+        return None
+    _known_deck = color
     return gain
 
 
-_last_shift: tuple = (None, None)
+_last_shift: tuple = (None, None, None)
 
 
-def _tinted_shift(rgb: np.ndarray) -> tuple[int, int] | None:
+def _tinted_shift(rgb: np.ndarray, color: np.ndarray) -> tuple[int, int] | None:
     """Where the ship is in waters whose light we know. In some battles the view lies lower than
     usual for the whole fight, and the AI once fought one of those blind."""
     global _last_shift
-    known, answer = _last_shift
-    if known is rgb:
+    known, light, answer = _last_shift
+    if known is rgb and light is color:
         return answer
-    small = rgb.reshape(90, 4, 160, 4, 3).mean((1, 3)) * (DECK_COLOR / _known_deck)
+    small = rgb.reshape(90, 4, 160, 4, 3).mean((1, 3)) * (DECK_COLOR / color)
     small = np.clip(small, 0, 255)
     small = (
         small + np.roll(small, 1, 0) + np.roll(small, 1, 1) + np.roll(small, (1, 1), (0, 1))
@@ -257,7 +261,7 @@ def _tinted_shift(rgb: np.ndarray) -> tuple[int, int] | None:
         answer = (int(dx[n]) + 4, int(dy[n]) - 8)
         if max(abs(answer[0]), abs(answer[1])) <= 8:
             answer = (0, 0)
-    _last_shift = rgb, answer
+    _last_shift = rgb, color, answer
     return answer
 
 
@@ -315,7 +319,7 @@ def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, in
     if not len(ys):
         if not plain(rgb)[1]:
             return None
-        return _tinted_shift(rgb) or (0, 0)
+        return _tinted_shift(rgb, _known_deck) or (0, 0)
     dx, dy = (xs - wide) * 4, (ys - high) * 4
     n = np.lexsort((abs(dx) + abs(dy), -(stands + deck)[ys, xs]))[0]
     return int(dx[n]), int(dy[n])

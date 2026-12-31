@@ -697,6 +697,9 @@ def test_undoes_the_light_of_strange_waters(monkeypatch):
     sea = sea.copy()  # a picture is only looked at once
     for x, y in ((248, 177), (315, 177), (384, 177)):
         sea[y - 7 : y + 8, x - 11 : x + 12] = (93, 110, 67)
+    assert ship_shift(sea.copy()) is None, "a ship has places for cannons"
+    for x, y in fools_eyes.STANDS:
+        sea[y - 8 : y + 9, x - 8 : x + 9] = (75, 125, 85)
     picture, strange = plain(sea)
     assert strange and np.abs(picture[160, 262].astype(int) - (190, 181, 182)).max() < 4
     assert ship_shift(sea) == (0, 0)
@@ -954,3 +957,22 @@ def test_knows_when_the_wheel_waits():
     assert not fools_eyes.wheel_waits(sea)
     sea[128:131, 464:468] = 255
     assert fools_eyes.wheel_waits(sea)
+
+
+def test_does_not_take_a_beach_for_a_deck(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
+    beach = np.full((360, 640, 3), (90, 150, 165), np.uint8)
+    beach[:250, 140:480] = (150, 125, 135)
+    for x, y in fools_eyes.PEDESTALS:  # stones, where the plates would be
+        beach[y - 7 : y + 8, x - 11 : x + 12] = (70, 70, 95)
+    assert ship_shift(beach) is None and fools_eyes._known_deck is None
+
+
+def test_a_false_boarding_does_not_move_the_ship_on_the_map(tmp_path):
+    learner = make(tmp_path, Deck())
+    learner.placed, learner.chart = True, learner.island
+    learner.island.goal, learner._last_cell = (47, 22), (26, 24)
+    learner.boarded()
+    assert learner.island.goal == (26, 24)
+    learner.stepped_off()
+    assert learner.island.goal == (47, 22)
