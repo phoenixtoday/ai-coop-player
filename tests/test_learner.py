@@ -806,10 +806,17 @@ def test_gives_up_a_voyage_only_when_it_is_hopeless():
     class Pause:
         """Resume, Give Up and Return to Menu, one below the other."""
 
-        line, chosen = 0, None
+        line, chosen, looks, sure = 0, None, 0, False
 
         def grab(self):
             rgb = np.zeros((360, 640, 3), np.uint8)
+            if self.chosen == 1:  # "Are you sure?" takes a while to be written
+                self.looks += 1
+                rgb[154:206, 186:453] = (238, 232, 215)
+                if self.looks > 30:
+                    rgb[199:212, 252:266] = (221, 70, 125)
+                    rgb[199:212, 357:371] = (110, 235, 203)
+                return Frame(rgb, 0.0)
             rgb[26:29, 0:96] = 255
             top = 246 + 20 * self.line
             rgb[[top, top + 12], 292:350] = 255
@@ -819,6 +826,7 @@ def test_gives_up_a_voyage_only_when_it_is_hopeless():
             if action.move[1]:
                 self.line = max(0, self.line + int(action.move[1]))
             if "interact" in action.buttons:
+                self.sure = self.looks > 30
                 self.chosen = self.line
 
     for hopeless, line in ((False, 0), (True, 1)):
@@ -826,7 +834,7 @@ def test_gives_up_a_voyage_only_when_it_is_hopeless():
         way = WayIn({"green": game, "blue": Pause()}, game.grab, lambda _: None, print)
         way.hopeless = hopeless
         way.step("pause")
-        assert game.chosen == line and not way.hopeless
+        assert game.chosen == line and not way.hopeless and game.sure == hopeless
 
 
 def test_says_no_to_questions_it_did_not_ask():

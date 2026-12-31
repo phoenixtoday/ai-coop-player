@@ -141,8 +141,12 @@ class WayIn:
             self.log("the game is stuck for good: giving up this voyage")
             self.hopeless = False
             self._tap("green", press("interact"))
-            if asking(self.grab().rgb):
-                self._tap("green", press("interact"))  # yes
+            for _ in range(80):  # the question is written out slowly, then come the buttons
+                if asking(self.grab().rgb):
+                    self.sleep(0.3)
+                    self._tap("green", press("interact"))  # yes
+                    break
+                self.sleep(0.1)
         else:
             self.log("couldn't make out Give Up, so pressing nothing")
             self._tap("green", Action((0.0, -1.0)))
