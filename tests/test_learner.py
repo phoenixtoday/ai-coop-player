@@ -507,6 +507,8 @@ def test_carries_the_cannon_across_and_shoots_the_crab(tmp_path):
                     self.manned = True
             elif "drop" in new:
                 self.manned = False
+            elif self.manned and action.move != (0.0, 0.0):
+                self.manned = False  # walking is stepping away
             elif "fire" in new and self.manned and self.gun < 2:
                 self.shots += 1
             self.action = Action() if self.manned else action

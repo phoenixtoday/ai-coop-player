@@ -270,6 +270,8 @@ class Learner:
         self._goal_again = 0.0  # not going back to where we boarded before this time
         self._boarded = False  # in this game
         self._stepped_off = False
+        self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
+        self._foe_seen = -math.inf
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
@@ -1357,7 +1359,11 @@ class Learner:
             return None
         rgb = self.feed.grab().rgb
         self._quick(rgb)  # which notes whether there's a cannon
-        at = fools_eyes.crab_anywhere(rgb)
+        now, at = self.clock(), fools_eyes.crab_anywhere(rgb)
+        if at:
+            self._foe, self._foe_seen = at, now
+        elif now < self._foe_seen + 8:
+            at = self._foe  # it dives all the time, and comes up again
         if at and 0.31 < at[1] < 0.66:
             return None  # it's on the ship
         guns = fools_eyes.stands(rgb, self._shift)["cannon"] if at else []
@@ -1402,6 +1408,7 @@ class Learner:
             return
         self.press(sailor, "interact")
         start = seen = self.clock()
+        shots = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
         hits, before, hit_at, warned = 0, None, 0.0, None
         while not self.stop() and self.clock() < start + 8:
             rgb, now = self.feed.grab().rgb, self.clock()
@@ -1415,23 +1422,29 @@ class Learner:
                 hits, hit_at = hits + 1, now
             if new := fools_eyes.crab_anywhere(rgb):
                 at, seen, before = new, now, rgb
-            if now > seen + 1.5 or (at[1] < 0.49) != (gun[1] < 0.49):
+                self._foe, self._foe_seen = new, now
+            if now > seen + 4 or (at[1] < 0.49) != (gun[1] < 0.49):
                 break
             dx, dy = (at[0] - gun[0]) * 16 / 9, at[1] - gun[1]
             size = math.hypot(dx, dy) or 1.0
             aim = (dx / size, dy / size)
             # Aim first, then a shot about every half second.
-            fire = now > start + 0.5 and (now - start) % 0.5 < 0.2
+            fire = now < seen + 0.3 and now > start + 0.5 and (now - start) % 0.5 < 0.25
             buttons = frozenset({"fire"}) if fire else frozenset()
-            sailor.output.apply(Action(aim, buttons, aim=aim, point=at))
+            # The mouse aims for a keyboard. The walking keys would make us step away.
+            sailor.output.apply(Action(buttons=buttons, aim=aim, point=at))
             self.sleep(0.04)
         sailor.output.release_all()
+        left = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
         self.press(sailor, "drop")  # or we stay at the cannon
         self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
         sailor.stuck = 1
         if self._labelled and hits:
             self.lessons.learn("shoot the cannon", good=hits)
-        self.log(f"CANNON: {sailor.name} shot for {self.clock() - start:.1f} s, {hits} hits")
+        self.log(
+            f"CANNON: {sailor.name} shot for {self.clock() - start:.1f} s, {hits} hits, "
+            f"lights {shots} to {left}"
+        )
 
     def _look_at_hands(self, sailor: Sailor) -> None:
         """If the thing we think we hold lies somewhere else, we don't hold it."""

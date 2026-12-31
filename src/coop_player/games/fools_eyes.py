@@ -192,20 +192,27 @@ def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
     return out
 
 
-def _lit(rgb: np.ndarray, x: int, y: int, high: int = 5) -> bool:
-    """A cannon's row of green lights, one for each shot it has. A sailor's head is green too, but
-    not in a flat, wide row."""
+def _lights(rgb: np.ndarray, x: int, y: int, high: int = 5) -> int:
+    """How much light a cannon's row of green lights gives, one for each shot it has. A sailor's
+    head is green too, but not in a flat, wide row."""
     p = rgb[max(0, y - high) : max(0, y + high + 1), max(0, x - 18) : max(0, x + 18)]
     r, g, b = (p[..., c].astype(np.int16) for c in range(3))
-    on = (g - r > 60) & (g > 110) & (g > b) & (g - b < 70)
-    return int(on.sum()) > 16
+    return int(((g - r > 60) & (g > 110) & (g > b) & (g - b < 70)).sum())
+
+
+def _lit(rgb: np.ndarray, x: int, y: int) -> bool:
+    return _lights(rgb, x, y) > 16
+
+
+def charge(rgb: np.ndarray, at: tuple[float, float], shift: tuple[int, int] = (0, 0)) -> int:
+    """How much is left in the cannon on this stand, by its lights."""
+    x, y = min(STANDS, key=lambda s: abs(s[0] + shift[0] - at[0] * 640) + abs(s[1] - at[1] * 360))
+    x, y = x + shift[0], y + shift[1]
+    return _lights(rgb, x, y - 32) if y - shift[1] < 177 else _lights(rgb, x, y, 18)
 
 
 def loaded(rgb: np.ndarray, at: tuple[float, float], shift: tuple[int, int] = (0, 0)) -> bool:
-    """Has the cannon on this stand got shots in it?"""
-    x, y = min(STANDS, key=lambda s: abs(s[0] + shift[0] - at[0] * 640) + abs(s[1] - at[1] * 360))
-    x, y = x + shift[0], y + shift[1]
-    return _lit(rgb, x, y - 32) if y - shift[1] < 177 else _lit(rgb, x, y, 18)
+    return charge(rgb, at, shift) > 16
 
 
 def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
