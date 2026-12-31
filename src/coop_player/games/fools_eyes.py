@@ -176,7 +176,22 @@ def ball(rgb: np.ndarray, at: tuple[float, float]) -> bool:
     p = rgb[max(0, y - 11) : y + 12, max(0, x - 11) : x + 12].astype(np.int16)
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     pink = (r > 170) & (r - g > 45) & (r - b > -10)
-    return int((pink | (p.min(-1) > 235)).sum()) > 60 and int(pink.sum()) > 8
+    return int((pink | (p.min(-1) > 235)).sum()) > 60
+
+
+def flying(rgb: np.ndarray, before: np.ndarray, start, target) -> bool:
+    """Is something pink on its way from one place to the other that wasn't there before?"""
+
+    def pink(p: np.ndarray) -> np.ndarray:
+        p = p[::2, ::2].astype(np.int16)
+        return (p[..., 0] > 200) & (p[..., 0] - p[..., 1] > 55) & (p[..., 2] > 90)
+
+    ys, xs = np.nonzero(pink(rgb) & ~pink(before))
+    x, y = xs * 2 - start[0] * 640, ys * 2 - start[1] * 360
+    tx, ty = (target[0] - start[0]) * 640, (target[1] - start[1]) * 360
+    long = max(float(np.hypot(tx, ty)), 1.0)
+    along, aside = (x * tx + y * ty) / long, np.abs(x * ty - y * tx) / long
+    return int(((along > 50) & (along < long + 20) & (aside < 30)).sum()) >= 8
 
 
 _TURN = np.linspace(0, 2 * np.pi, 28, endpoint=False)
