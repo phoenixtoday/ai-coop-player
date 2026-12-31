@@ -298,6 +298,9 @@ class Learner:
         self._caught_look = 0
         self._harpoon_after = -math.inf
         self._gunner: Sailor | None = None  # stays at a cannon, in a thread of its own
+        self._refused: dict[str, float] = {}  # who couldn't use a cannon, and when
+        self._fired = False
+        self._red = 0  # how often the first player was seen on deck with red hair
         self._post: threading.Thread | None = None
         self._relieved = False
         self._dry: tuple | None = None  # the manned cannon, if it's empty, and since when
@@ -334,6 +337,8 @@ class Learner:
             if at := self._wiggle(sailor):
                 sailor.tracker, sailor.stuck = MoveTracker(*at), 0
                 if sailor is self.sailors[0] and not self.on_deck():
+                    self._see_myself(sailor, self.feed.grab().rgb)
+                    at = sailor.at
                     self.place(sailor)
                 self.log(f"{sailor.name}: found myself at {at[0]:.2f}, {at[1]:.2f}")
                 return True
@@ -344,11 +349,26 @@ class Learner:
         sailor.tracker = None
         return False
 
+    def _see_myself(self, sailor: Sailor, rgb: np.ndarray) -> None:
+        """Ashore a bird or some mist can pass for us. Our looks can't, if we know them from the
+        ship, where no strangers walk about."""
+        if self._red < 5 or sailor is not self.sailors[0]:
+            return
+        if (head := fools_eyes.redhead(rgb)) is None:
+            return
+        at, t = (head[0], head[1] + HEAD), sailor.tracker
+        if math.dist((t.x, t.y), at) > 0.08:
+            t.x, t.y = at
+
     def _know(self, rgb: np.ndarray) -> None:
         """On the ship plain code can see who is where, so nobody loses themselves in a scuffle."""
         if not (self._labelled and self._aboard):
             return
         seen = fools_eyes.sailors(rgb, self._shift)
+        if "green" in seen:  # in town the first player can change, so go by the latest looks
+            red = fools_eyes.redhead(fools_eyes.plain(rgb)[0])
+            same = red is not None and math.dist(red, seen["green"]) < 0.03
+            self._red = min(10, self._red + 1) if same else max(0, self._red - 1)
         for sailor in self.sailors:
             at = seen.get(sailor.name)
             if at is None:
@@ -543,6 +563,7 @@ class Learner:
                 sailor.tracker = sailor.before = None
                 return
             sailor.tracker.update(frame.rgb)
+            self._see_myself(sailor, frame.rgb)
             if sailor.tracker.lost:
                 self.log("   the scene jumped")
                 sailor.output.release_all()
@@ -1171,8 +1192,9 @@ class Learner:
         if self._labelled and (ring := self._ring()):
             self.parry(ring)
             return
-        if target and self.sailors[0].tracker and self._enemy(self.feed.grab().rgb):
-            self.shoot(self.sailors[0], *target)  # there the other one can see to the rest alone
+        shooter = self._shooter(target[0]) if target else None
+        if shooter and self._enemy(self.feed.grab().rgb):
+            self.shoot(shooter, *target)  # there the other one can see to the rest alone
             self._broke_off = False
             return
         if self._go_on():
@@ -1753,7 +1775,7 @@ class Learner:
             done = took and self._do_there(sailor, gun, "interact", filled)
             if not done:  # or our hands stay full, and we can't take any more
                 self.press(sailor, "drop")
-            elif not self._gunner or self._gunner is not sailor:
+            elif self._gunner and self._gunner is not sailor:
                 # The game offers a cannon to whoever stands closest, so make room for the gunner.
                 away = (0.9, 1.0 if self._upper(gun) else -1.0)
                 self.hold(sailor, Action((away[0] * 0.7, away[1] * 0.7)), 0.45)
@@ -1877,10 +1899,31 @@ class Learner:
     def _offer_at(self, sailor: Sailor, spot, command: str) -> bool:
         return self.walk(sailor, spot, self.CLOSE) and self._label(sailor, command)
 
+    def _shooter(self, gun) -> Sailor | None:
+        """Who uses this cannon: the closest one, as the game offers it to them. That's mostly
+        the one who loaded it. After a failed try it's the other one's turn."""
+        ready = [s for s in self.crew if s.tracker]
+        if not ready:
+            return None
+        now = self.clock()
+        fresh = [s for s in ready if now > self._refused.get(s.name, -math.inf) + 6]
+
+        def cost(sailor: Sailor) -> float:  # what has worked is worth a few steps
+            works = self.lessons.guess(f"fire: {sailor.name}") if self._labelled else 0.5
+            return math.dist(sailor.at, gun) - 0.3 * works
+
+        return min(fresh or ready, key=cost)
+
     def shoot(self, sailor: Sailor, gun, at) -> None:
         """Use a loaded cannon, for as long as that makes sense."""
+        spot = gun
         if not (gun := self._man(sailor, gun, at)):
+            self._refused[sailor.name] = self.clock()
+            if sailor.tracker and sailor.held == "empty" and not self.stop():  # make room
+                self.hold(sailor, Action((0.6, 0.7 if self._upper(spot) else -0.7)), 0.4)
+                sailor.output.release_all()
             return
+        self._fired = False
         self._gunner = sailor
         if self.clock is time.monotonic:  # the other one goes on meanwhile
             self._post = threading.Thread(target=self._stay_at_gun, args=(sailor, gun, at))
@@ -1909,6 +1952,10 @@ class Learner:
             self._gunner = self._dry = None
         if self._labelled and hits:
             self.lessons.learn("shoot the cannon", good=hits)
+        if self._labelled and (self._fired or self.clock() > start + 2.5):
+            self.lessons.learn(f"fire: {sailor.name}", good=int(self._fired), bad=1 - self._fired)
+            if not self._fired:
+                self._refused[sailor.name] = self.clock()
         self.log(
             f"CANNON: {sailor.name} shot for {self.clock() - start:.1f} s, {hits} hits, "
             f"lights {shots} to {left}, left because {why}"
@@ -1919,6 +1966,7 @@ class Learner:
         start = seen = lit = played = self.clock()
         hits, before, hit_at, away = 0, None, 0.0, None
         alone = self._post is None  # then nobody does anything else meanwhile
+        most, fewer = 0, 0  # shells used up are the proof that we do shoot
         while not self.stop() and not self._relieved:
             if alone and self.clock() > start + 8:
                 break
@@ -1936,6 +1984,10 @@ class Learner:
                 self._foe, self._foe_seen = new, now
             if fools_eyes.loaded(rgb, gun, self._shift):
                 lit = now
+            lights = fools_eyes.charge(rgb, gun, self._shift)
+            most = max(most, lights)
+            fewer = fewer + 1 if 0 < lights < 0.7 * most else 0
+            self._fired = self._fired or fewer >= 3
             if now <= lit + 0.4:
                 self._dry = None
             elif self._dry is None:

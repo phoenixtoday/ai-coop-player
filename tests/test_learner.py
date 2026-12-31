@@ -1049,7 +1049,39 @@ def test_makes_room_for_the_gunner_after_loading(tmp_path, monkeypatch):
     walked = []
     monkeypatch.setattr(learner, "_do_there", lambda *_: True)
     monkeypatch.setattr(learner, "hold", lambda sailor, action, seconds: walked.append(action.move))
+    learner._gunner = object()  # someone else
     assert learner.reload(learner.sailors[0], (0.44, 0.42), (0.5, 0.5))
     assert walked[-1][1] > 0, "away from the upper railing"
     assert learner.reload(learner.sailors[0], (0.44, 0.56), (0.5, 0.5))
     assert walked[-1][1] < 0
+
+
+def test_whoever_is_at_the_cannon_uses_it_and_the_other_after_a_failure(tmp_path, monkeypatch):
+    learner = make(tmp_path, Deck())
+    here, there = SimpleNamespace(x=0.45, y=0.45), SimpleNamespace(x=0.75, y=0.5)
+    near = SimpleNamespace(name="blue", tracker=here, at=(0.45, 0.45), held="empty")
+    far = SimpleNamespace(name="green", tracker=there, at=(0.75, 0.5), held="empty")
+    near.output = far.output = learner.sailors[0].output
+    learner.sailors = [far, near]
+    gun = (0.44, 0.42)
+    assert learner._shooter(gun) is near
+    monkeypatch.setattr(learner, "_man", lambda *_: None)
+    learner.shoot(near, gun, (0.5, 0.1))
+    assert learner._shooter(gun) is far
+    learner._gunner = far
+    assert learner._shooter(gun) is near, "the other one is busy"
+
+
+def test_knows_itself_ashore_by_its_looks(tmp_path):
+    town = np.full((360, 640, 3), (60, 90, 120), np.uint8)
+    town[95:105, 400:416] = (215, 110, 85)
+    assert fools_eyes.redhead(town) is None, "only something red"
+    town[106:118, 402:414] = 250
+    learner = make(tmp_path, Deck())
+    me = learner.sailors[0]
+    me.tracker = SimpleNamespace(x=0.1, y=0.9)
+    learner._see_myself(me, town)
+    assert me.tracker.x == 0.1, "it may be a stranger, as we never saw ourselves on deck"
+    learner._red = 10
+    learner._see_myself(me, town)
+    assert abs(me.tracker.x * 640 - 408) < 8 and abs(me.tracker.y * 360 - 112) < 8

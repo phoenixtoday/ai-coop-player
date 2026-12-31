@@ -187,6 +187,21 @@ def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple
     return out
 
 
+def redhead(rgb: np.ndarray) -> tuple[float, float] | None:
+    """The head of the white one with red hair, ashore, where the whole picture counts."""
+    p = rgb.astype(np.int16)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    mane = (r > 150) & (r - g > 45) & (r - b > 45) & (g > 50)
+    if not mane.any():
+        return None
+    white = _share(p.min(-1) > 200, 9, 9)
+    below = np.zeros_like(white)
+    below[:-12] = white[12:]
+    share = np.where(below > 0.25, _share(mane, 9, 13), 0)
+    y, x = np.unravel_index(int(share.argmax()), share.shape)
+    return (float(x / rgb.shape[1]), float(y / rgb.shape[0])) if share[y, x] > 0.45 else None
+
+
 def health(rgb: np.ndarray) -> int:
     """How much white is in the ship's health marks. Full is about 68, sunk is nothing."""
     return int((rgb[22:34, 39:62].min(-1) > 200).sum())
