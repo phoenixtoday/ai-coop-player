@@ -75,8 +75,9 @@ MOST_PICTURES = 3000
 # Ways to swing at what climbs aboard: seconds pressed, seconds between. The best one is learned.
 SWINGS = {"quick": (0.08, 0.17), "steady": (0.1, 0.4), "held": (0.6, 0.15)}
 # A swing that was held long enough sends the ball back; a quick one only puts it out. When to let
-# go, in seconds after the ball has landed, is learned.
-RELEASE = {"as it lands": 0.0, "0.3 s later": 0.3, "0.7 s later": 0.7, "1.2 s later": 1.2}
+# go, in seconds from when the ball lands, is learned.
+RELEASE = {"0.45 s before": -0.45, "0.25 s before": -0.25, "as": 0.0, "0.3 s after": 0.3}
+SPEED = 190  # pixels a second that the ball flies
 CHARGE = 1.0  # seconds
 FUSE = 2.75  # seconds from when it lands to when it blows a hole in the deck
 HEAD = 0.033  # how far the middle of a sailor is below its head
@@ -1089,7 +1090,7 @@ class Learner:
                 for sailor in self.sailors:
                     sailor.output.release_all()
                 return  # something is coming, which matters more
-            at = self._crab(rgb)
+            at = self._crab(rgb, fighting=True)
             last = at or last
             if at is None:
                 if now - seen > 0.7:
@@ -1147,9 +1148,10 @@ class Learner:
             if sailor.held != "empty":
                 self.press(sailor, "drop")
                 sailor.held = "empty"
-        way = max(RELEASE, key=lambda w: self.lessons.guess(f"send it back {w}"))
+        way = max(RELEASE, key=lambda w: self.lessons.guess(f"let go {w} it lands"))
         began = shown = game = self.clock()
-        crab_at, landed, gone, first = (ring[0], 0.1), None, None, None
+        crab_at, landed, gone = (ring[0], 0.1), None, None
+        due, far_off, crab_seen = None, math.inf, None  # when it should land
         held: dict[str, float] = {}  # since when each has been holding the swing
         rest: dict[str, float] = {}  # until when each lets the button be
         swings, tapped, back = 0, False, False
@@ -1159,22 +1161,28 @@ class Learner:
                 game = now
             elif now - game > 1.5:  # not just a flash or the black bars of a close-up
                 break
-            crab_at = fools_eyes.crab_anywhere(rgb) or crab_at
+            if swings and crab_seen is not None and fools_eyes.struck(rgb, crab_seen):
+                back = True
+                break
+            if at := fools_eyes.crab_anywhere(rgb):
+                crab_at, crab_seen = at, rgb
             new = self._ring(rgb)
             if new and landed is None:
                 ring, shown = new, now
-            if fools_eyes.ball(rgb, ring) and not new:
-                if landed is None:
-                    landed, first = now, rgb
-                gone = None
+            if landed is None and (off := fools_eyes.coming(rgb, ring)):
+                if 60 < off < far_off < 140:  # two looks in a row, coming nearer
+                    due = now + off / SPEED
+                far_off = off
+            if fools_eyes.ball(rgb, ring, new=landed is None) and not new:
+                landed, gone = landed or now, None
+                due = min(due or now, now)
             elif landed:
                 gone = gone or now
                 if now - gone > 0.9:
                     break
+            elif due is not None and now > due + 1.2:
+                break  # we got it in the air
             elif now - shown > 4:  # we may be hiding it from ourselves
-                break
-            if swings and first is not None and fools_eyes.flying(rgb, first, ring, crab_at):
-                back = True
                 break
             for sailor in self.sailors:
                 if sailor.tracker:
@@ -1185,9 +1193,7 @@ class Learner:
                 me, let_go = sailor.name, False
                 if me in held:
                     ready = now - held[me] >= CHARGE
-                    let_go = landed is not None and (
-                        (ready and now - landed >= RELEASE[way]) or late
-                    )
+                    let_go = due is not None and (ready and now >= due + RELEASE[way] or late)
                     if let_go:
                         tapped = tapped or not ready
                         swings += ready
@@ -1203,16 +1209,16 @@ class Learner:
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
             sailor.stuck = 1
         self._ring_until = -math.inf
-        if landed is None:
+        if landed is None and not swings:
             self.log("BALL: it never landed")
             return
-        early = gone is not None and gone - landed < FUSE - 0.3
+        lay = (gone or self.clock()) - landed if landed else 0.0
         if back or swings:
-            self.lessons.learn(f"send it back {way}", good=4 * int(back), bad=int(not back))
-        what = "SENT BACK" if back else "put out" if early else "it blew up"
+            self.lessons.learn(f"let go {way} it lands", good=4 * int(back), bad=int(not back))
+        what = "HIT THE CRAB" if back else "put out" if lay < FUSE - 0.3 else "it blew up"
+        quick = ", a quick one" if tapped else ""
         self.log(
-            f"BALL ({way}): {swings} held swings{', a quick one' if tapped else ''}, "
-            f"after {(gone or self.clock()) - landed:.1f} s: {what}"
+            f"BALL (let go {way} it lands): {swings} held swings{quick}, after {lay:.1f} s: {what}"
         )
 
     def _bat(self, sailor: Sailor, ring, crab_at, holding: bool) -> tuple[Action, bool]:
@@ -1235,8 +1241,10 @@ class Learner:
         fire = frozenset({"fire"}) if holding else frozenset()
         return Action(move if far > 0.04 else (0.0, 0.0), fire, aim=(ax, ay), point=crab_at), near
 
-    def _crab(self, rgb: np.ndarray) -> tuple[float, float] | None:
+    def _crab(self, rgb: np.ndarray, fighting: bool = False) -> tuple[float, float] | None:
         at = None if self._docked else crab(rgb)  # they come at sea; the pier is red as well
+        if at and not fighting and at[1] < 0.235:
+            return None  # behind the ship, throwing things. It rears up this high only in a fight
         if at and any(math.dist(at, old) < 0.04 for old in self._scenery):
             return None
         return at

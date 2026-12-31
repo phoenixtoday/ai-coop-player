@@ -170,28 +170,39 @@ def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
     return float(((r > 70) & (r - g > 18) & (r - b > 5)).mean()) > 0.5
 
 
-def ball(rgb: np.ndarray, at: tuple[float, float]) -> bool:
-    """Is the glowing ball that was thrown at us lying here? It blinks between pink and white."""
+def ball(rgb: np.ndarray, at: tuple[float, float], new: bool = False) -> bool:
+    """Is the glowing ball that was thrown at us lying here? It blinks between pink and white, but
+    is pink when it lands. White alone may be a sailor's swing."""
     x, y = round(at[0] * 640), round(at[1] * 360)
     p = rgb[max(0, y - 11) : y + 12, max(0, x - 11) : x + 12].astype(np.int16)
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     pink = (r > 170) & (r - g > 45) & (r - b > -10)
-    return int((pink | (p.min(-1) > 235)).sum()) > 60
+    return int((pink if new else pink | (p.min(-1) > 235)).sum()) > 60
 
 
-def flying(rgb: np.ndarray, before: np.ndarray, start, target) -> bool:
-    """Is something pink on its way from one place to the other that wasn't there before?"""
+def coming(rgb: np.ndarray, ring: tuple[float, float]) -> float | None:
+    """How many pixels away the glowing thing is that's about to land there."""
+    p = rgb[::2, ::2].astype(np.int16)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    ys, xs = np.nonzero((r > 225) & (r - g > 45) & (b > 70))
+    if len(ys) < 4:
+        return None
+    return float(np.hypot(xs * 2 - ring[0] * 640, ys * 2 - ring[1] * 360).min())
 
-    def pink(p: np.ndarray) -> np.ndarray:
-        p = p[::2, ::2].astype(np.int16)
-        return (p[..., 0] > 200) & (p[..., 0] - p[..., 1] > 55) & (p[..., 2] > 90)
 
-    ys, xs = np.nonzero(pink(rgb) & ~pink(before))
-    x, y = xs * 2 - start[0] * 640, ys * 2 - start[1] * 360
-    tx, ty = (target[0] - start[0]) * 640, (target[1] - start[1]) * 360
-    long = max(float(np.hypot(tx, ty)), 1.0)
-    along, aside = (x * tx + y * ty) / long, np.abs(x * ty - y * tx) / long
-    return int(((along > 50) & (along < long + 20) & (aside < 30)).sum()) >= 8
+def struck(rgb: np.ndarray, before: np.ndarray) -> bool:
+    """Has the crab just been hit? Its whole body goes pale for a moment, right where it was."""
+    old, new = before[:264:2, ::2].astype(np.int16), rgb[:264:2, ::2].astype(np.int16)
+    r, g, b = old[..., 0], old[..., 1], old[..., 2]
+    body = (r > 60) & (r < 170) & (r - g > 14) & (r - b > 1) & (b >= g - 3) & (g < 118)
+    body &= _share(body, 9, 11) > 0.42
+    if body.sum() < 40:
+        return False
+    light = [(p[..., 0] > 195) & (p[..., 1] > 150) & (p[..., 2] > 165) for p in (old, new)]
+    pale = light[1] & ~light[0]
+    ys, xs = np.nonzero(body)
+    # It may rear up as it's hit.
+    return any(float(pale[np.maximum(ys - up, 0), xs].mean()) > 0.45 for up in range(0, 17, 4))
 
 
 _TURN = np.linspace(0, 2 * np.pi, 28, endpoint=False)

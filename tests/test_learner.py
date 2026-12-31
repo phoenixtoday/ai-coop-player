@@ -336,8 +336,8 @@ def test_sees_the_ring_where_something_lands():
 
 
 def test_learns_when_to_send_the_ball_back(tmp_path):
-    """It lands 2.5 s after the ring appears and lies there for 2.75 s. A held swing sends it off
-    if let go from 0.6 to 1 s after it lands. Otherwise it only goes out."""
+    """The crab throws a ball that lands 3 s after the ring appears. A held swing sends it back if
+    let go within 0.4 to 0.15 s before it lands. After that it only goes out."""
 
     class Battle(Deck):
         thrown, hit, back, since = 0.0, None, False, None
@@ -346,14 +346,16 @@ def test_learns_when_to_send_the_ball_back(tmp_path):
             rgb = BOARDS.copy()
             rgb[110:230, 150:490] = (203, 188, 184)
             rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
-            age = self.now - self.thrown
-            if age < 2.5:
-                ring(rgb, 300, 175)
-            elif age < 5.25 and self.hit is None:
-                rgb[166:185, 291:310] = (230, 40, 110)
-            elif self.back and self.now - self.hit < 0.8:
-                y = int(175 - 160 * (self.now - self.hit))
-                rgb[y - 8 : y + 8, 292:308] = (230, 40, 110)
+            age, land = self.now - self.thrown, 3.0
+            pale = self.back and 0.2 < self.now - self.hit < 0.5
+            rgb[55:80, 280:320] = (225, 185, 200) if pale else (150, 108, 118)
+            if age < land:
+                ring(rgb, 300, 185)
+                if age > land - 0.6 and self.hit is None:
+                    y = int(185 - 190 * (land - age))
+                    rgb[y - 5 : y + 5, 295:305] = (240, 90, 130)
+            elif age < land + 2.75 and self.hit is None:
+                rgb[176:195, 291:310] = (230, 40, 110)
             x, y = int(self.x), int(self.y)
             rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
             return Frame(rgb, self.now)
@@ -364,9 +366,9 @@ def test_learns_when_to_send_the_ball_back(tmp_path):
                 self.since = self.now
             if not fire and self.since is not None:
                 held, self.since = self.now - self.since, None
-                lay = self.now - self.thrown - 2.5
-                if self.hit is None and lay >= 0 and abs(self.x - 300) < 45:
-                    self.hit, self.back = self.now, held > 0.9 and 0.6 < lay < 1.0
+                early = self.thrown + 3.0 - self.now
+                if self.hit is None and early < 0.4 and abs(self.x - 300) < 45:
+                    self.hit, self.back = self.now, held > 0.9 and early > 0.15
             super().apply(action)
 
     battle = Battle()
@@ -382,10 +384,9 @@ def test_learns_when_to_send_the_ball_back(tmp_path):
         battle.thrown, battle.hit, battle.back = battle.now + 0.001, None, False
         battle.sleep(0.01)
         learner.parry(learner._ring())
-    counts = {k: v for k, v in learner.lessons.counts.items() if "send it back" in k}
-    assert max(counts, key=lambda k: counts[k][0]) == "send it back 0.7 s later", log
-    assert counts["send it back 0.7 s later"][1] == 0, log
-    assert sum("SENT BACK" in line for line in log[-10:]) >= 8, log
+    counts = {k: v for k, v in learner.lessons.counts.items() if "it lands" in k}
+    assert max(counts, key=lambda k: counts[k][0]) == "let go 0.25 s before it lands", log
+    assert sum("HIT THE CRAB" in line for line in log[-10:]) >= 8, log
 
 
 def test_sees_both_sailors_on_the_ship_without_moving(tmp_path):
