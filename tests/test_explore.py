@@ -254,3 +254,10 @@ def test_remembers_where_a_landmark_led_to_nothing(tmp_path):
     chart.sight("ship", (20, 5))
     chart.sight("pier", (6, 5))
     assert len(chart.sights) == 2
+
+
+def test_goes_as_near_as_it_can_to_what_it_cannot_stand_on():
+    chart = Chart()
+    chart.walls = {(x, y) for x in range(4, 9) for y in range(-2, 3)}
+    route = chart.route((0, 0), (5, 0), (1, 0))
+    assert route and route[-1] == (3, 0)

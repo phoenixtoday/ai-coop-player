@@ -271,6 +271,10 @@ class Chart:
                     if now < cost.get(to, math.inf):
                         cost[to], came[to] = now, cell
                         heapq.heappush(frontier, (now, to))
+        if found is None and goal is not None:  # can't stand on it, so go as near as we can
+            found = min(came, key=lambda c: (math.dist(c, goal), cost[c]))
+            if math.dist(found, goal) > 3:
+                return []
         route = []
         while found is not None and found != start:
             route.append(found)

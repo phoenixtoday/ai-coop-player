@@ -440,7 +440,10 @@ class Learner:
             chart.walls.discard(here)
             if self._landmarks(chart, frame.rgb, sailor) and lure is None:
                 route = []  # something worth walking to
-            if lure and math.dist(here, lure.cell) <= 1.5:
+            if lure and (
+                math.dist(here, lure.cell) <= 1.5
+                or (not route and math.dist(here, lure.cell) <= 3)
+            ):  # fmt: skip
                 self._halt()
                 self.log(f"   at the {lure.kind}")
                 self._dud(chart, lure)
@@ -466,6 +469,10 @@ class Learner:
                 worth = self._worth if self.placed else None
                 target = chart.goal or (lure and lure.cell)
                 route = chart.route(here, target, self._heading, worth=worth)
+                if target and not route and math.dist(here, target) > 3:
+                    # Boxed in on paper. The walls right around us are the doubtful ones.
+                    chart.walls -= {w for w in chart.walls if math.dist(w, here) <= 2.9}
+                    route = chart.route(here, target, self._heading, worth=worth)
                 if lure and (not route or self.clock() > lure.until):
                     self._dud(chart, lure)
                     lure, route = None, []
