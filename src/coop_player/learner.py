@@ -1857,7 +1857,7 @@ class Learner:
         film, n, last, began = self.folder / "film", 0, None, self.clock()
         while not self.stop() and n < 5000:
             time.sleep(0.11)
-            if not self._aboard or self._docked:
+            if self._where != "map" and (not self._aboard or self._docked):
                 continue
             try:
                 frame = self.feed.grab()

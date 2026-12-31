@@ -89,10 +89,38 @@ class WayIn:
     def __init__(self, outputs: dict, grab, sleep, log) -> None:
         self.outputs, self.grab, self.sleep, self.log = outputs, grab, sleep, log
         self._step = 0
+        self._way = 0  # of choosing on the sea map: the last one that did something
 
-    def _tap(self, who: str, action: Action) -> None:
+    # On the sea map: who, which way to push first, and how long to press.
+    CHOOSING = (
+        ("green", None, 1.5),
+        ("green", (1.0, 0.0), 0.12),
+        ("green", (1.0, 0.0), 1.5),
+        ("blue", None, 1.5),
+        ("blue", (1.0, 0.0), 1.5),
+    )
+
+    def _choose(self) -> None:
+        """Pick a destination. When nothing comes of it, try another way next time."""
+        who, push, long = self.CHOOSING[self._way % len(self.CHOOSING)]
+        before = self.grab().rgb.astype(np.int16)
+        if push:
+            self._tap(who, Action(push))
+        self._tap(who, press("interact"), long)
+        self.sleep(1.0)
+        after = self.grab().rgb
+        moved = (np.abs(after.astype(np.int16) - before).max(-1) > 50).mean()
+        done = not sea_map(after) or moved > 0.02
+        self.log(
+            f"sea map: {who} pushed {push}, pressed for {long} s: "
+            f"{'something happened' if done else 'nothing'}"
+        )
+        if not done:
+            self._way += 1
+
+    def _tap(self, who: str, action: Action, seconds: float = 0.12) -> None:
         self.outputs[who].apply(action)
-        self.sleep(0.12)
+        self.sleep(seconds)
         self.outputs[who].apply(IDLE)
         self.sleep(0.8)
 
@@ -118,9 +146,7 @@ class WayIn:
                 self.log("choosing a local game")
                 self._tap("green", press("interact"))
         elif where == "map":  # a neighbor of where we are is chosen already
-            self.log("choosing where to sail")
-            self._tap("green", press("interact"))
-            self.sleep(1.0)
+            self._choose()
         elif where == "summary":  # Continue. Escape would leave for the menu
             self._tap("green", press("interact"))
             self._tap("blue", press("start"))

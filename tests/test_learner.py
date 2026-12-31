@@ -713,3 +713,34 @@ def test_knows_the_sea_map():
     assert screen(rgb) == "game"
     rgb[327:341, 19:33], rgb[327:341, 527:541] = (221, 70, 125), (110, 235, 203)
     assert screen(rgb) == "map"
+
+
+def test_tries_other_ways_on_the_sea_map_until_one_works():
+    """Here only holding the button for a second works."""
+
+    class Map:
+        now, since, sailing = 0.0, None, False
+
+        def grab(self):
+            rgb = np.zeros((360, 640, 3), np.uint8)
+            if not self.sailing:
+                rgb[60:300, 80:560] = (222, 208, 190)
+                rgb[327:341, 19:33], rgb[327:341, 527:541] = (221, 70, 125), (110, 235, 203)
+            return Frame(rgb, self.now)
+
+        def apply(self, action):
+            if "interact" in action.buttons:
+                self.since = self.now
+            elif self.since is not None:
+                self.sailing, self.since = self.now - self.since > 1, None
+
+        def sleep(self, seconds):
+            self.now += seconds
+
+    game, idle, log = Map(), Map(), []
+    way = WayIn({"green": game, "blue": idle}, game.grab, game.sleep, log.append)
+    way._way = 1
+    for _ in range(2):
+        assert not game.sailing
+        way.step(screen(game.grab().rgb))
+    assert game.sailing and way._way == 2, log
