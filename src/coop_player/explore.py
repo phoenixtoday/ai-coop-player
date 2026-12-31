@@ -194,6 +194,7 @@ class Chart:
         saved = saved or {}
         self.walked: set[Cell] = {tuple(c) for c in saved.get("walked", [])}
         self.walls: set[Cell] = {tuple(c) for c in saved.get("walls", [])} - self.walked
+        self.bumps: dict[Cell, int] = {tuple(c): n for c, n in saved.get("bumps", [])}
         self.goal: Cell | None = tuple(saved["goal"]) if saved.get("goal") else None
         self.best: float | None = saved.get("best_seconds")
         self.seconds: list[float] = list(saved.get("seconds", []))
@@ -226,32 +227,57 @@ class Chart:
         return {
             "goal": self.goal, "seconds": self.seconds[-50:],
             "walked": sorted(self.walked), "walls": sorted(self.walls),
+            "bumps": sorted((c, n) for c, n in self.bumps.items() if n > 1),
             "duds": self.duds[-200:],
             "sights": [[s.kind, s.cell, s.looks] for s in self.sights if s.looks >= 2],
         }  # fmt: skip
+
+    def bump(self, cell: Cell) -> None:
+        """Something was in the way. It may have been our own mistake, so it only counts for more
+        when it happens again."""
+        self.walls.add(cell)
+        self.bumps[cell] = self.bumps.get(cell, 0) + 1
+
+    def passed(self, cell: Cell) -> None:
+        self.here_now.add(cell)
+        self.walked.add(cell)
+        self.walls.discard(cell)
+        self.bumps.pop(cell, None)
+
+    def step(self, cell: Cell, avoid=frozenset()) -> float:
+        """What it costs to cross a cell. No wall is final, or a few mistakes would shut us in."""
+        cost = 1.0 if cell in self.walked else 1.6
+        if cell in self.walls:
+            cost += min(6.0 * self.bumps.get(cell, 1), 40.0)
+        return cost + (15.0 if cell in avoid else 0.0)
 
     def route(
         self, start: Cell, goal: Cell | None, heading: Cell, reach: int = 60, avoid=frozenset(),
         worth=None,
     ) -> list[Cell]:  # fmt: skip
         """The way to the goal, or to unknown ground: near, straight ahead, and worth seeing."""
-        frontier, came, cost = [(0.0, start)], {start: None}, {start: 0.0}
+        frontier, came, cost, done = [(0.0, start)], {start: None}, {start: 0.0}, set()
         found, best = None, math.inf
-        walls = self.walls | avoid
         while frontier:
-            spent, cell = heapq.heappop(frontier)
-            if spent > cost[cell] or spent > (reach if worth else min(best + 4, reach)):
+            _, cell = heapq.heappop(frontier)
+            if cell in done:
                 continue
+            done.add(cell)
+            spent = cost[cell]
             if goal is not None:
                 if cell == goal:
                     found = cell
                     break
+                if len(done) > 6000:
+                    break
+            elif spent > (reach if worth else min(best + 4, reach)):
+                continue
             elif self.search is not None:
                 near = math.dist(cell, self.search) <= 3.5
-                if near and cell not in self.here_now and cell != start:
+                if near and cell not in self.here_now and cell not in self.walls and cell != start:
                     found = cell
                     break
-            elif cell not in self.walked and cell != start:
+            elif cell not in self.walked and cell not in self.walls and cell != start:
                 dx, dy = cell[0] - start[0], cell[1] - start[1]
                 ahead = (dx * heading[0] + dy * heading[1]) / (math.hypot(dx, dy) or 1)
                 score = spent - 2.0 * ahead - (worth(cell) if worth else 0.0)
@@ -260,21 +286,19 @@ class Chart:
                 around = ((cell[0] + i, cell[1] + j) for i in (-1, 0, 1) for j in (-1, 0, 1))
                 if not worth or not any(c in self.walked for c in around):
                     continue  # no planning deep into the unknown, only across a gap
-                spent += 1.5
             for i in (-1, 0, 1):
                 for j in (-1, 0, 1):
                     to = (cell[0] + i, cell[1] + j)
-                    corner = {(cell[0] + i, cell[1]), (cell[0], cell[1] + j)} & walls
-                    if to in walls or (i and j and corner):
+                    if to in done:
                         continue
-                    now = spent + math.hypot(i, j)
+                    now = spent + math.hypot(i, j) * self.step(to, avoid)
+                    if i and j:  # cutting a corner
+                        corner = {(cell[0] + i, cell[1]), (cell[0], cell[1] + j)} & self.walls
+                        now += 5.0 * len(corner)
                     if now < cost.get(to, math.inf):
                         cost[to], came[to] = now, cell
-                        heapq.heappush(frontier, (now, to))
-        if found is None and goal is not None:  # can't stand on it, so go as near as we can
-            found = min(came, key=lambda c: (math.dist(c, goal), cost[c]))
-            if math.dist(found, goal) > 3:
-                return []
+                        rest = math.dist(to, goal) if goal is not None else 0.0
+                        heapq.heappush(frontier, (now + rest, to))
         route = []
         while found is not None and found != start:
             route.append(found)

@@ -234,6 +234,8 @@ class Learner:
         self._heading = (1, 0)
         self._bumps = 0
         self._pictured = -math.inf
+        self._spot: tuple[tuple[int, int], float] | None = None  # where we are, and since when
+        self._wander: tuple[int, int] | None = None  # where to go to get out of a circle
         self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
@@ -418,6 +420,8 @@ class Learner:
             self.place(sailor)
         elif known := self.views.locate(rgb, near=t.scroll):  # small errors add up otherwise
             t.scroll = list(known)
+        if self._in_circles(sailor):
+            return
         self._bring_mate(sailor)
         chart, end = self.chart, self.clock() + seconds
         route, best, progress = [], math.inf, self.clock()
@@ -436,9 +440,9 @@ class Learner:
             self._follow(sailor, frame.rgb)
             if self.placed:
                 self.views.add(frame.rgb, sailor.tracker.scroll)
-            chart.here_now.add(here)
-            chart.walked.add(here)
-            chart.walls.discard(here)
+            chart.passed(here)
+            if self._wander and math.dist(here, self._wander) <= 1.5:
+                self._wander, route = None, []
             if self._landmarks(chart, frame.rgb, sailor) and lure is None:
                 route = []  # something worth walking to
             if lure and (
@@ -452,7 +456,7 @@ class Learner:
                 self.press(sailor, "interact")
                 progress = self.clock()
                 continue
-            if here == chart.goal:
+            if chart.goal and math.dist(here, chart.goal) <= 1 and not self._wander:
                 self._halt()
                 self.press(sailor, "interact")
                 self.sleep(1.5)
@@ -468,12 +472,8 @@ class Learner:
             if not route or math.dist(route[0], here) > 2.3:
                 lure = None if chart.goal or chart.search else self._lure(chart)
                 worth = self._worth if self.placed else None
-                target = chart.goal or (lure and lure.cell)
+                target = self._wander or chart.goal or (lure and lure.cell)
                 route = chart.route(here, target, self._heading, worth=worth)
-                if target and not route and math.dist(here, target) > 3:
-                    # Boxed in on paper. The walls right around us are the doubtful ones.
-                    chart.walls -= {w for w in chart.walls if math.dist(w, here) <= 2.9}
-                    route = chart.route(here, target, self._heading, worth=worth)
                 if lure and (not route or self.clock() > lure.until):
                     self._dud(chart, lure)
                     lure, route = None, []
@@ -504,8 +504,10 @@ class Learner:
                 continue
             if now - progress > 0.45:
                 self._halt()
-                chart.walls.add(route[0])
-                chart.walked.discard(route[0])
+                chart.bump(route[0])
+                if lure and math.dist(here, lure.cell) <= 3:  # as near as we can get
+                    self._dud(chart, lure)
+                    lure = None
                 self._bumps += 1
                 self.press(sailor, "interact")  # what's in the way may be what we need
                 self.sleep(0.3)
@@ -531,6 +533,22 @@ class Learner:
             f"{sailor.name}: explored to {self.cell(sailor) if sailor.tracker else 'a dead end'}, "
             f"{len(chart.here_now)} places seen, {len(chart.walls)} walls"
         )
+
+    def _in_circles(self, sailor: Sailor) -> bool:
+        """If we've been around one spot for a while, look again who and where we are, and then go
+        somewhere else first."""
+        here, now = self.cell(sailor), self.clock()
+        if self._spot is None or math.dist(here, self._spot[0]) > 5:
+            self._spot = (here, now)
+        if now - self._spot[1] < 40:
+            return False
+        others = [c for c in sorted(self.chart.walked) if 8 <= math.dist(c, here) <= 25]
+        self._wander = self.lessons.rng.choice(others) if others else None
+        self.log(f"   going in circles at {here}, so trying {self._wander} first")
+        self._spot = None
+        for each in self.sailors:
+            each.tracker, each.look_again = None, 0.0
+        return True
 
     def _held_back(self, leader: Sailor, dx: float, dy: float) -> Sailor | None:
         """Who keeps the view from scrolling, if we're pushing against the picture's edge."""
@@ -596,6 +614,7 @@ class Learner:
     def new_game(self) -> None:
         self._game_began, self._from_start = self.clock(), True
         self._heard, self._aboard, self._last_cell = [], False, None
+        self._spot = self._wander = None
         self._scenery = []
         for chart in (self.island, self.chart):
             chart.here_now, chart.search = set(), None

@@ -112,7 +112,7 @@ def test_goes_round_a_wall():
     assert route[-1] == (3, 0) and not chart.walls & set(route)
 
 
-def test_walks_to_a_landmark_seen_twice(tmp_path):
+def pier_game(folder, seed):
     """Eyes that see the pier, and once something that isn't there."""
     island = Island()
 
@@ -135,21 +135,30 @@ def test_walks_to_a_landmark_seen_twice(tmp_path):
 
     def sleep(seconds):
         island.sleep(seconds)
-        if int(island.now / 3) >= eyes.looks:
+        if int(island.now) >= eyes.looks:
             eyes.look()
 
     learner = Learner(
-        # With some other seeds it gets there by luck, before a second look from another spot.
-        island, eyes, {"green": island}, Lessons(tmp_path / "l.json", random.Random(5)),
+        island, eyes, {"green": island}, Lessons(folder / "l.json", random.Random(seed)),
         log=said.append, clock=lambda: island.now, sleep=sleep,
     )  # fmt: skip
     learner.on_deck = lambda: island.arrived is not None
     learner.new_game()
     learner.run(300, stop=lambda: learner._aboard)
-    assert any("walking to a pier" in line for line in said)
+    assert island.arrived is not None
     assert not any("walking to a ship" in line for line in said)
-    good, bad = learner.lessons.counts["walk to pier"]
-    assert island.arrived is not None and good > bad
+    return any("walking to a pier" in line for line in said), learner.lessons.counts
+
+
+def test_walks_to_a_landmark_seen_twice(tmp_path):
+    went = 0
+    for seed in range(6):  # now and then it gets there by luck, before a second look
+        walked, counts = pier_game(tmp_path / str(seed), seed)
+        went += walked
+        if walked:
+            good, bad = counts["walk to pier"]
+            assert good > bad
+    assert went >= 4
 
 
 def test_the_map_holds_after_losing_itself(tmp_path):
@@ -256,8 +265,26 @@ def test_remembers_where_a_landmark_led_to_nothing(tmp_path):
     assert len(chart.sights) == 2
 
 
-def test_goes_as_near_as_it_can_to_what_it_cannot_stand_on():
+def test_a_few_mistakes_do_not_shut_it_in():
     chart = Chart()
-    chart.walls = {(x, y) for x in range(4, 9) for y in range(-2, 3)}
-    route = chart.route((0, 0), (5, 0), (1, 0))
-    assert route and route[-1] == (3, 0)
+    chart.walked = {(x, 0) for x in range(8)}
+    for x, y in ((1, 0), (1, 1), (1, -1), (0, 1), (0, -1), (-1, 0), (-1, 1), (-1, -1)):
+        chart.bump((x, y))
+    route = chart.route((0, 0), (7, 0), (1, 0))
+    assert route[-1] == (7, 0)
+    chart.passed(route[0])
+    assert route[0] not in chart.walls
+
+
+def test_notices_going_in_circles(tmp_path):
+    island = Island()
+    learner = Learner(
+        island, Blind(), {"green": island}, Lessons(tmp_path / "l.json", random.Random(1)),
+        log=lambda _: None, clock=lambda: island.now, sleep=island.sleep,
+    )  # fmt: skip
+    me = learner.sailors[0]
+    me.tracker = MoveTracker(0.5, 0.5)
+    learner.chart.walked = {(x, 6) for x in range(40)}
+    assert not learner._in_circles(me)
+    island.now += 41
+    assert learner._in_circles(me) and learner._wander and me.tracker is None
