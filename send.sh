@@ -10,7 +10,7 @@ if [ $# -lt 1 ]; then
 fi
 where=$1
 export COPYFILE_DISABLE=1 # keep Mac-only helper files out
-tar -czf - --exclude ./.venv --exclude ./.git --exclude ./screenshots --exclude ./feed \
+tar -czf - --exclude ./.venv --exclude ./.git --exclude ./screenshots --exclude ./feed --exclude ./models \
     --exclude '*.egg-info' --exclude __pycache__ --exclude '.*_cache' . |
     ssh "$where" 'mkdir -p ai-coop-player && tar -xzf - -C ai-coop-player'
 echo "Copied to the ai-coop-player folder in its home folder."

@@ -5,6 +5,7 @@
 An open source AI companion that sends controller or keyboard signals as player 2 in desktop co-op
 games. Their choices so far, newest first:
 
+- It must listen and speak, react like a real player, name itself or be renamed, and remember.
 - The Steam Machine must stream live video to the vision model, so the model can give commands.
 - The Steam Machine is the machine to play and test on. They also have a Steam Deck, which may not
   be fast enough. The Mac is for writing code.
@@ -19,9 +20,14 @@ PLAN.md has the full plan and the reasons.
 
 ## State
 
-On the owner's Mac (Python 3.14): the quick tests pass, `doctor` can capture the screen and make the
-keyboard and controller outputs, and the practice window opens. The AI hasn't played in that window
-there yet.
+On the owner's Mac (Python 3.14): the quick tests pass, `doctor` can make the
+keyboard and controller outputs, and the practice window opens. With the real Qwen3.5-4B, on a live
+practice ship in memory, the AI kept the ship afloat for 45 seconds, chatted, remembered a name and
+carried out orders. Speech was tested with synthetic voices fed straight to the recognizer.
+The whole `run` command also worked with the real practice window, voice and controller bridge, but
+with the window's own pictures, because Terminal had no Screen Recording permission. The ship still
+sank before the end of those runs, so play needs work.
+**Not tried yet:** screen capture with that permission, a real microphone, a real person's voice.
 
 Works, tested on Linux only (Python 3.13):
 
@@ -37,8 +43,9 @@ Works, tested on Linux only (Python 3.13):
 - The Mac controller bridge: the C code answers correctly when built for Linux with stand-in
   headers. It builds for Windows but hasn't been loaded by Wine.
 
-Never run: the real game, a Steam Machine or Deck, real gamescope, `model.sh`, a real vision
-model. So nobody knows yet how well Qwen3.5-4B reads Ship of Fools, or how fast.
+Never run: the real game, a Steam Machine or Deck, real gamescope, speech on Linux with real sound.
+So nobody knows yet how well Qwen3.5-4B reads Ship of Fools, or how fast on a Steam Machine. On the
+practice ship it finds enemies well but misses most holes, and with `--eyes model` the ship sinks.
 
 Known oddity: the imitation stream in the tests stopped after one picture in about 1 start in 12,
 whichever way it was read. I think that's the imitation (GStreamer's `pipewiresink`), not the
@@ -65,6 +72,9 @@ network.
 
 - Checks: `.venv/bin/python -m pytest` (about 35 s on 4 cores; `-m "not slow"` about 20 s).
   `.venv/bin/ruff check . && .venv/bin/ruff format --check .`
+- `companion/`: `mind.py` is the conversation, `memory.py` the file in the person's home folder,
+  `voice.py` the ears and voice, `downloads.py` the models, each with a checksum.
+- sherpa-onnx stays below version 2, which skips words outside its dictionary.
 - `camera.py` reads gamescope, `feed.py` keeps the newest pictures, `brains/live.py` streams them
   to the model and turns answers into commands, `agent.py` is the loop, `skills.py` the reflexes,
   `games/ship.py` what a crew member does, `outputs/` one file per way to press things.

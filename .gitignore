@@ -10,3 +10,4 @@ runs/
 *.safetensors
 feed/
 screenshots/
+models/

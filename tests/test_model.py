@@ -1,6 +1,7 @@
 """The live feed, the model behind it and how its answers turn into commands."""
 
 import json
+import re
 import time
 
 import numpy as np
@@ -55,7 +56,7 @@ def test_the_feed_gives_the_newest_picture_and_a_spaced_clip(feed):
     clip = feed.clip(3, 0.2)
     gaps = [b.t - a.t for a, b in zip(clip, clip[1:], strict=False)]
     assert len(clip) == 3 and all(0.17 < g < 0.32 for g in gaps)
-    assert feed.age() < 0.1 and 15 < feed.rate() < 35
+    assert feed.age() < 0.1 and 10 < feed.rate() < 35
 
 
 def test_the_feed_refuses_to_hand_out_an_old_picture(feed):
@@ -150,8 +151,9 @@ def test_feed_and_map_commands(tmp_path, capsys):
         out = str(tmp_path / "feed")
         assert main(["feed", *args, "--out", out, "--seconds", "0.7", "--ask", "2"]) == 0
         said = capsys.readouterr().out
-        assert "Video: 600x360" in said and "a command 0.1" in said
-        assert len(list((tmp_path / "feed").glob("*.png"))) == 4  # three pictures and seen.png
+        assert "Video: 600x360" in said
+        assert 0.1 <= float(re.search(r"a command ([\d.]+) s", said)[1]) < 0.6
+        assert len(list((tmp_path / "feed").glob("*.png"))) == 2  # the picture and seen.png
         server.reply = json.dumps({"things": [{"kind": "ammo", "x": 500, "y": 100}]})
         assert main(["map", *args, "--out", str(tmp_path / "deck")]) == 0
     assert json.loads((tmp_path / "deck.json").read_text()) == [

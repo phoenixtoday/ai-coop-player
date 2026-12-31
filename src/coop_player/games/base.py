@@ -54,3 +54,18 @@ class GameAdapter(Protocol):
 
     def correct(self, holding: str) -> None:
         """Called with what the model says is in our hands."""
+
+    # For the companion, who talks with the person playing.
+    orders: list[str]  # what a partner can ask for
+
+    def understand(self, text: str) -> str | None:
+        """The order in a sentence, if it plainly is one."""
+
+    def toward(self, order: str, view: View) -> str | None:
+        """The goal that brings an order closer now, or None if nothing does."""
+
+    def describe(self, view: View) -> str:
+        """What's going on, in a sentence or two for the model."""
+
+    def remarks(self, view: View) -> dict[str, list[str]]:
+        """Things worth a remark right now, each with a few ways to say it."""

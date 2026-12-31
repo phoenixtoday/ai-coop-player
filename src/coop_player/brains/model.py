@@ -36,7 +36,9 @@ def encode_image(rgb: np.ndarray, long_edge: int) -> str:
     from PIL import Image
 
     img = Image.fromarray(rgb)
-    img.thumbnail((long_edge, long_edge))
+    # Small pictures are enlarged too: Qwen points far better at bigger ones.
+    scale = long_edge / max(img.size)
+    img = img.resize([max(1, round(side * scale)) for side in img.size], Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=85)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -67,7 +69,8 @@ class VisionModel:
         self._open = urllib.request.build_opener(handler).open
 
     def ask(self, prompt: str, pictures: list[np.ndarray], schema: dict, max_tokens: int,
-            long_edge: int | None = None, while_writing=None) -> dict:  # fmt: skip
+            long_edge: int | None = None, while_writing=None,
+            temperature: float = 0) -> dict:  # fmt: skip
         """Show the model some pictures, oldest first, and get JSON that fits the schema.
 
         while_writing is called with the answer so far, each time the model adds to it.
@@ -82,7 +85,7 @@ class VisionModel:
         ]
         body = {
             "model": self.model,
-            "temperature": 0,
+            "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
             # Qwen3.5 thinks at length by default, which is far too slow here.

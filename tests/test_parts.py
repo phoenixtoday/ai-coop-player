@@ -108,6 +108,33 @@ def test_bridge_answers_a_game_and_goes_quiet_when_closed():
     pad.close()
 
 
+def test_the_practice_window_reads_the_bridge_like_a_game():
+    from coop_player.practice_window import BridgePad
+
+    pad = BridgeGamepad(BINDINGS, port=0)
+    game = BridgePad(pad.port)
+    pad.apply(press("interact", move=(1.0, 0.0)))
+
+    def settled(want):
+        end = time.monotonic() + 2
+        while time.monotonic() < end and game.read() != want:
+            time.sleep(0.01)
+        return game.read() == want
+
+    assert settled(press("interact", move=(1.0, 0.0)))
+    pad.close()
+    assert settled(Action())  # nothing stays held when the AI goes away
+    game.close()
+
+
+def test_says_so_when_macos_hides_the_windows(monkeypatch):
+    from coop_player import capture
+
+    monkeypatch.setattr(capture, "may_record_screen", lambda: False)
+    with pytest.raises(RuntimeError, match="Screen Recording"):
+        capture.ScreenCapture().grab()
+
+
 def test_refuses_controls_the_game_does_not_have():
     with pytest.raises(KeyError):
         BINDINGS.keys_for(press("quit"))

@@ -27,8 +27,13 @@ right Ctrl to let go and Return to fire. Then in another terminal:
 for your screen when it opens. The AI moves the real mouse, so take your hands off it.
 F12 stops it.
 
-**With the vision model:** `brew install llama.cpp`, then `bash model.sh` in a third terminal, and
-leave out `--brain scripted`. The model is then the AI's eyes and gives the commands.
+**To keep your mouse,** give the AI a virtual controller instead: open the ship with
+`coop-player practice --ai bridge`, and add `--output gamepad` to the second command.
+
+**With the vision model:** `.venv/bin/coop-player download vision` (3.4 GB, and only into this
+folder), then `bash model.sh` in a third terminal, and leave out `--brain scripted`. The model then
+gives the commands. With `--eyes model` it's also the AI's only eyes, which isn't good enough to
+keep the ship afloat yet. Add `--talk voice` to talk with it. macOS asks to use the microphone.
 `.venv/bin/coop-player feed --region 0,33,600,360 --ask 5` times it first.
 
 ## Ship of Fools

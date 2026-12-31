@@ -298,6 +298,13 @@ class PracticeAdapter(ShipAdapter):
     """With its own color eyes it sees everything. With a model's eyes it plays like the real
     game: the model sees enemies, boarders and holes, and we remember the rest."""
 
+    briefing = (
+        ShipAdapter.briefing
+        + " How things look: enemies are red circles on the blue sea. Boarders "
+        "are small lime green circles on the light brown deck. Holes are black circles on the "
+        "light brown deck. You are the turquoise circle and your partner is the blue one. Black "
+        "rectangles at the edge are cannons and gray squares are boxes."
+    )
     name = "practice"
 
     def __init__(self, eyes: Eyes | None = None) -> None:

@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import re
+import socketserver
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,6 +94,10 @@ class StandIn:
                 pass
 
         class Server(ThreadingHTTPServer):
+            def server_bind(self):  # without looking up this computer's name, which can take
+                socketserver.TCPServer.server_bind(self)  # seconds on a Mac with odd DNS
+                self.server_name, self.server_port = self.server_address[:2]
+
             def handle_error(self, *_):
                 pass  # the player quit in the middle of an answer
 
