@@ -30,7 +30,7 @@ from .controls import IDLE, Action
 from .explore import CELL, Atlas, Chart, MoveTracker, Sight, Views, moving, scrolled
 from .feed import FeedStalled
 from .games.base import Thing
-from .games.fools_eyes import crab, health, ship_shift
+from .games.fools_eyes import SLACK, WIDE, crab, health, ship_shift
 from .games.fools_labels import labels
 from .games.fools_screens import WayIn, screen
 from .vision import _blur
@@ -241,6 +241,7 @@ class Learner:
         self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
         self._labelled = False
+        self._boarded = False  # in this game
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
@@ -619,6 +620,7 @@ class Learner:
         self._heard, self._aboard, self._last_cell = [], False, None
         self._spot = self._wander = None
         self._scenery = []
+        self._boarded = False
         for chart in (self.island, self.chart):
             chart.here_now, chart.search = set(), None
             for sight in chart.sights:
@@ -632,6 +634,9 @@ class Learner:
         self._aboard = True
         if self._last_cell is None:
             return  # we were already here when we began
+        if self._boarded:
+            return  # we only stepped off for a moment
+        self._boarded = True
         took, chart = round(self.clock() - self._game_began), self.chart
         note = "" if self._from_start else " (joined halfway)"
         self.log(f"ABOARD after {took} s{note}; from the start before: {self.island.seconds}")
@@ -741,7 +746,7 @@ class Learner:
     def on_deck(self) -> bool:
         """On the ship. Holds until the view moves away, whatever may hide the deck."""
         now = self.feed.grab().rgb
-        shift = ship_shift(now)
+        shift = ship_shift(now, WIDE if self._aboard else SLACK)
         if shift is not None:
             self._labelled = True  # this is the real game, which says what can be done
             self._deck, self._docked = now, max(map(abs, shift)) > 12

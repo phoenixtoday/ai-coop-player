@@ -31,9 +31,10 @@ def health(rgb: np.ndarray) -> int:
 STANDS = ((281, 143), (351, 143), (281, 211), (351, 211))
 DECK = ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))
 SLACK = (56, 40)  # how far from its place in a battle the ship may be, such as at the dock
+WIDE = (120, 100)  # the same, if we know we're aboard but someone is still on the pier
 
 
-def ship_shift(rgb: np.ndarray) -> tuple[int, int] | None:
+def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, int] | None:
     """How far the ship we're on is from its usual place, in pixels. None if we aren't on it.
 
     Goes by the blue stands and the pale deck. Sailors or a crab may hide one or two.
@@ -47,16 +48,24 @@ def ship_shift(rgb: np.ndarray) -> tuple[int, int] | None:
     r, b = small[..., 0], small[..., 2]
     blue = (b > r + 15) & (b > 90) & (b < 215)
     pale = (r > 150) & (r - b >= 0) & (r - b < 45)
-    best = None
-    for dy in range(-SLACK[1], SLACK[1] + 1, 4):
-        for dx in range(-SLACK[0], SLACK[0] + 1, 4):
-            stands = sum(blue[(y + dy + 2) // 4, (x + dx + 2) // 4] for x, y in STANDS)
-            deck = sum(pale[(y + dy + 2) // 4, (x + dx + 2) // 4] for x, y in DECK)
-            if stands >= 3 and deck >= 4:
-                rank = (-(stands + deck), abs(dx) + abs(dy))
-                if best is None or rank < best[0]:
-                    best = rank, (dx, dy)
-    return best[1] if best else None
+    wide, high = slack[0] // 4, slack[1] // 4
+
+    def count(mask: np.ndarray, spots) -> np.ndarray:
+        """For each shift, how many of the spots have the right color."""
+        room = np.pad(mask, ((high, high), (wide, wide))).astype(np.int8)
+        total = np.zeros((2 * high + 1, 2 * wide + 1), np.int8)
+        for x, y in spots:
+            top, left = (y + 2) // 4, (x + 2) // 4
+            total += room[top : top + 2 * high + 1, left : left + 2 * wide + 1]
+        return total
+
+    stands, deck = count(blue, STANDS), count(pale, DECK)
+    ys, xs = np.nonzero((stands >= 3) & (deck >= 4))
+    if not len(ys):
+        return None
+    dx, dy = (xs - wide) * 4, (ys - high) * 4
+    n = np.lexsort((abs(dx) + abs(dy), -(stands + deck)[ys, xs]))[0]
+    return int(dx[n]), int(dy[n])
 
 
 def on_ship(rgb: np.ndarray) -> bool:
