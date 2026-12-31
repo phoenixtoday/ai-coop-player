@@ -908,3 +908,49 @@ def test_leaves_the_shop_and_learns_the_way_out(tmp_path):
                 learner.leave_shop()
         assert not shop(stall.grab().rgb)
     assert learner.lessons.counts[good][0] == 4
+
+
+def swamp(down=0):
+    """The ship in green waters, seen from a view that may lie lower than usual."""
+    sea = np.full((360, 640, 3), (60, 65, 20), np.uint8)
+    sea[130 + down : 205 + down, 195:440] = (145, 166, 98)
+    for x, y in fools_eyes.PEDESTALS:
+        sea[y - 7 + down : y + 8 + down, x - 11 : x + 12] = (70, 85, 50)
+    for x, y in fools_eyes.STANDS:
+        sea[y - 8 + down : y + 9 + down, x - 8 : x + 9] = (75, 125, 85)
+    return sea
+
+
+def test_finds_the_ship_when_the_view_lies_lower(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
+    assert ship_shift(swamp()) == (0, 0)
+    low = swamp(64)
+    dx, dy = ship_shift(low)
+    assert abs(dx) <= 8 and abs(dy - 64) <= 8
+    assert plain(low)[1], "or everything else on deck would go unseen"
+    low = low.copy()
+    low[171:180, 270:292] = (60, 170, 130)  # the lights of the upper cannon on the left
+    assert fools_eyes.loaded(low, (281 / 640, 216 / 360), (0, 64))
+    assert ship_shift(np.full((360, 640, 3), (60, 65, 20), np.uint8)) is None
+
+
+def test_sees_what_flies_and_what_sits_on_lily_pads(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
+    sea = swamp()
+    assert fools_eyes.flies(sea) == fools_eyes.red_frogs(sea) == []
+    sea = sea.copy()
+    sea[60:70, 300:316] = (100, 70, 35)
+    sea[54:62, 292:302] = sea[54:62, 314:324] = (150, 165, 110)
+    sea[290:304, 380:416] = (140, 45, 25)
+    sea[288:292, 382:414] = (160, 170, 100)
+    seen = fools_eyes.flies(sea)
+    assert seen and all(abs(x * 640 - 308) < 22 and abs(y * 360 - 60) < 12 for x, y in seen)
+    ((x, y),) = fools_eyes.red_frogs(sea)
+    assert abs(x * 640 - 398) < 12 and abs(y * 360 - 297) < 10
+
+
+def test_knows_when_the_wheel_waits():
+    sea = swamp()
+    assert not fools_eyes.wheel_waits(sea)
+    sea[128:131, 464:468] = 255
+    assert fools_eyes.wheel_waits(sea)

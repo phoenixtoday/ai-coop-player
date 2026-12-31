@@ -300,6 +300,8 @@ class Learner:
         self._gunner: Sailor | None = None  # stays at a cannon, in a thread of its own
         self._post: threading.Thread | None = None
         self._relieved = False
+        self._waits: float | None = None  # since when the wheel is all that's left to do
+        self._wheel_after = -math.inf
         self._reloading = False  # which is worth more than one more ball put out
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
@@ -1162,11 +1164,15 @@ class Learner:
         if self._labelled and (ring := self._ring()):
             self.parry(ring)
             return
-        if target and self.sailors[0].tracker and fools_eyes.spiders(self.feed.grab().rgb):
+        if target and self.sailors[0].tracker and self._enemy(self.feed.grab().rgb):
             self.shoot(self.sailors[0], *target)  # there the other one can see to the rest alone
             self._broke_off = False
             return
-        if fools_eyes.frogs(self.feed.grab().rgb) and any(s.tracker for s in self.crew):
+        if self._go_on():
+            return
+        if fools_eyes.frogs(self.feed.grab().rgb, self._shift) and any(
+            s.tracker for s in self.crew
+        ):
             if self.clock() > self._swat_after:
                 self.swat()
                 self._swat_after = self.clock() + 1.5  # there may be holes to mend as well
@@ -1298,6 +1304,10 @@ class Learner:
             sailor.held = idea.thing
         sailor.took = self.clock()
 
+    def _upper(self, at: tuple[float, float]) -> bool:
+        """On the upper side of the ship, wherever that is in the picture."""
+        return at[1] < 0.49 + self._shift[1] / 360
+
     def _enemy(self, rgb: np.ndarray, gun=None) -> tuple[float, float] | None:
         """Something big to shoot at, on this cannon's side if there is any."""
         if self._docked:
@@ -1305,8 +1315,9 @@ class Learner:
         if at := fools_eyes.crab_anywhere(rgb):
             return at
         seen = fools_eyes.spiders(rgb)
+        seen += fools_eyes.red_frogs(rgb, self._shift) + fools_eyes.flies(rgb, self._shift)
         if gun:
-            seen.sort(key=lambda at: (at[1] < 0.49) != (gun[1] < 0.49))
+            seen.sort(key=lambda at: self._upper(at) != self._upper(gun))
         return seen[0] if seen else None
 
     def swat(self, seconds: float = 4.0) -> None:
@@ -1318,13 +1329,13 @@ class Learner:
                 sailor.held = "empty"
         down, pause = SWINGS["quick"]
         start = seen = self.clock()
-        first = most = len(fools_eyes.frogs(self.feed.grab().rgb))
+        first = most = len(fools_eyes.frogs(self.feed.grab().rgb, self._shift))
         left = first
         while self.clock() < start + seconds and not self.stop():
             rgb, now = self.feed.grab().rgb, self.clock()
             if not self._playing(rgb) or self._ring(rgb):
                 break
-            small = fools_eyes.frogs(rgb)
+            small = fools_eyes.frogs(rgb, self._shift)
             if small:
                 seen, left = now, len(small)
                 most = max(most, left)
@@ -1615,12 +1626,12 @@ class Learner:
             self._foe, self._foe_seen = at, now
         elif now < self._foe_seen + 8:
             at = self._foe  # it dives all the time, and comes up again
-        if at and 0.31 < at[1] < 0.66:
+        if at and 0.31 < at[1] - self._shift[1] / 360 < 0.66 and 0.23 < at[0] < 0.83:
             return None  # it's on the ship
         if not at or not guns:
             return None
         # One that points the right way, if there is one.
-        return min(guns, key=lambda g: (g[1] < 0.49) != (at[1] < 0.49)), at
+        return min(guns, key=lambda g: self._upper(g) != self._upper(at)), at
 
     def _gun_at(self, spot: tuple[float, float]) -> bool:
         """Is there a cannon on this stand? Asks a few pictures, as things pass in front of it."""
@@ -1643,7 +1654,7 @@ class Learner:
                 self.press(sailor, command)
                 self.sleep(0.35)
                 if command == "pick_up":  # what we carry would still cover the stand
-                    self.hold(sailor, Action((0.0, 1.0 if spot[1] < 0.49 else -1.0)), 0.2)
+                    self.hold(sailor, Action((0.0, 1.0 if self._upper(spot) else -1.0)), 0.2)
                     sailor.output.release_all()
                     self._know(self.feed.grab().rgb)
                 if done():
@@ -1655,7 +1666,7 @@ class Learner:
     def place_cannon(self, sailor: Sailor, near: tuple[float, float]):
         """Put down the cannon we carry, on the enemy's side of the ship. Returns where."""
         free = fools_eyes.stands(self.feed.grab().rgb, self._shift)["stand"]
-        side = [s for s in free if (s[1] < 0.49) == (near[1] < 0.49)]
+        side = [s for s in free if self._upper(s) == self._upper(near)]
         for spot in sorted(side, key=lambda s: abs(s[0] - near[0])) or free:
             if self._do_there(sailor, spot, "interact", lambda spot=spot: self._gun_at(spot)):
                 sailor.held = "empty"
@@ -1665,6 +1676,33 @@ class Learner:
         sailor.held = "empty"  # perhaps we don't carry it after all
         return None
 
+    def _go_on(self) -> bool:
+        """With nothing left to do here, load the cannons and take the wheel."""
+        rgb, now = self.feed.grab().rgb, self.clock()
+        if not self._labelled or self._docked or not fools_eyes.wheel_waits(rgb, self._shift):
+            self._waits = None
+            return False
+        self._waits = self._waits or now
+        hand = next((s for s in reversed(self.crew) if s.tracker), None)
+        if self._gunner or not hand or now < self._waits + 1 or now < self._wheel_after:
+            return False
+        seen = {kind: [t[1:] for t in self._quick(rgb) if t.kind == kind] for kind in SEEN_BY_CODE}
+        empty = [g for g in seen["cannon"] if not fools_eyes.loaded(rgb, g, self._shift)]
+        if empty and seen["shells"] and now < self._waits + 40:
+            self.reload(hand, empty[0], seen["shells"][0])
+            return True
+        if hand.held != "empty":
+            self.press(hand, "drop")
+            hand.held = "empty"
+        wheel = [(a + b) for a, b in zip(fools_eyes.WHEEL, self._shift, strict=True)]
+        spot = (wheel[0] / 640, wheel[1] / 360)
+        gone = self._do_there(
+            hand, spot, "interact", lambda: screen(self.feed.grab().rgb) not in ("game", "unknown")
+        )
+        self._wheel_after = self.clock() + 3
+        self.log(f"WHEEL: {hand.name} {'opened the map' if gone else 'tried it'}")
+        return True
+
     def _empty_gun(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
         """A cannon without shots and the generator to fill it from, if there's a fight on."""
         if self._docked or self.clock() > self._foe_seen + 20:
@@ -1673,9 +1711,13 @@ class Learner:
         seen = {kind: [t[1:] for t in self._quick(rgb) if t.kind == kind] for kind in SEEN_BY_CODE}
         if not seen["cannon"] or not seen["shells"]:
             return None
-        if any(fools_eyes.loaded(rgb, gun, self._shift) for gun in seen["cannon"]):
-            return None
-        return seen["cannon"][0], seen["shells"][0]
+        empty = [g for g in seen["cannon"] if not fools_eyes.loaded(rgb, g, self._shift)]
+        some = len(empty) < len(seen["cannon"])
+        if not empty or (some and fools_eyes.frogs(rgb, self._shift)):
+            return None  # with one ready to fire, what's on deck comes first
+        if self._foe:
+            empty.sort(key=lambda g: self._upper(g) != self._upper(self._foe))
+        return empty[0], seen["shells"][0]
 
     def reload(self, sailor: Sailor, gun, shells) -> bool:
         """Fetch shells and load the cannon in one go. A pause between the two loses them."""
@@ -1712,7 +1754,7 @@ class Learner:
         if sailor.held != "empty":
             self.press(sailor, "drop")
             sailor.held = "empty"
-        if (gun[1] < 0.49) != (at[1] < 0.49):
+        if self._upper(gun) != self._upper(at):
             if not self._do_there(sailor, gun, "pick_up", lambda: not self._gun_at(gun)):
                 self.log(f"CANNON: {sailor.name} couldn't lift it")
                 return None
@@ -1720,7 +1762,7 @@ class Learner:
             self.log(f"CANNON: {sailor.name} carries it to the other side")
             # Whoever put it there now hides it from view, so go by where it was put.
             gun = self.place_cannon(sailor, at)
-            if gun is None or (gun[1] < 0.49) != (at[1] < 0.49):
+            if gun is None or self._upper(gun) != self._upper(at):
                 return None
 
         def manned() -> bool:  # then the game no longer offers to use it
@@ -1760,7 +1802,7 @@ class Learner:
         guns = fools_eyes.stands(self.feed.grab().rgb, self._shift)["cannon"]
         if not guns:
             return
-        gun = min(guns, key=lambda g: (g[1] < 0.49) != (prey[1] < 0.49))
+        gun = min(guns, key=lambda g: self._upper(g) != self._upper(prey))
         if sailor.held != "empty":
             self.press(sailor, "drop")
             sailor.held = "empty"
@@ -1878,7 +1920,7 @@ class Learner:
                 lit = now
             elif now > lit + 15:
                 return hits, "there are no shells"
-            away = (away or now) if (at[1] < 0.49) != (gun[1] < 0.49) else None
+            away = (away or now) if self._upper(at) != self._upper(gun) else None
             if away and now > away + 1:
                 return hits, "the crab is on the other side"
             if now > seen + 10:

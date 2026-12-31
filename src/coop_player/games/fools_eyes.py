@@ -47,19 +47,67 @@ def spiders(rgb: np.ndarray) -> list[tuple[float, float]]:
     return [((x + left) / 640, (y + top + 38) / 360) for x, y in _spots(share, 0.5, 40, 3)]
 
 
-def frogs(rgb: np.ndarray) -> list[tuple[float, float]]:
+def _around_ship(rgb: np.ndarray, shift: tuple[int, int]) -> np.ndarray:
+    """The water, without the ship, the icons, our own crosshair and the red edge of danger."""
+    out = _share(rgb.min(-1) > 205, 37, 37) < 0.03
+    dx, dy = shift
+    edge = rgb[2:14, 200:440].reshape(-1, 3).mean(0)
+    if edge[0] - edge[1] > 40:
+        out[:30] = False
+    out[:16] = out[-14:] = False
+    out[:, :100] = out[:, -30:] = False  # a lamp by the first stop looks like a fly
+    out[:72, 585:] = False
+    out[max(0, 92 + dy) : max(0, 246 + dy), max(0, 150 + dx) : 530 + dx] = False
+    return out
+
+
+def flies(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> list[tuple[float, float]]:
+    """The big flies over the green waters: pale wings and eyes next to a brown body."""
+    if not plain(rgb)[1]:
+        return []
+    r, g, b = (rgb[..., c].astype(np.int16) for c in range(3))
+    pale = (g > 92) & (b * 10 > g * 5.7) & (r * 10 > g * 8) & (b <= g)
+    body = (r > g + 9) & (r * 10 < g * 17) & (r > 50) & (r < 160) & (b < g)
+    share = _share(pale, 13, 21)
+    share[(_share(body, 17, 21) <= 0.05) | ~_around_ship(rgb, shift)] = 0
+    return [(x / 640, y / 360) for x, y in _spots(share, 0.085, 26, 5)]
+
+
+def red_frogs(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> list[tuple[float, float]]:
+    """The big red ones that sit on a lily pad and look angry."""
+    if not plain(rgb)[1]:
+        return []
+    r, g, b = (rgb[..., c].astype(np.int16) for c in range(3))
+    red = (r * 100 > g * 165) & (r > 55) & (b <= g + 8)
+    eyes = (g > 95) & (b * 2 > g) & (r > g - 12)
+    share = _share(red, 17, 39)
+    share[(_share(eyes, 17, 45) <= 0.02) | ~_around_ship(rgb, shift)] = 0
+    return [(x / 640, y / 360) for x, y in _spots(share, 0.22, 40, 3)]
+
+
+def wheel_waits(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> bool:
+    """A small white arrow hangs over the wheel when there's nothing left to do but go on."""
+    x, y = WHEEL[0] + shift[0], WHEEL[1] - 30 + shift[1]
+    if y < 10 or not 12 < x < 628:
+        return False
+    return 4 <= int((rgb[y - 9 : y + 10, x - 11 : x + 12].min(-1) > 170).sum()) <= 30
+
+
+def frogs(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> list[tuple[float, float]]:
     """The brown frogs that hop about on the deck in the green waters."""
     picture, strange = plain(rgb)
     if not strange:
         return []
-    left, top = 160, 130
-    p = picture[top:206, left:460].astype(np.int16)
+    dx, dy = shift
+    left, top = max(0, 160 + dx), max(0, 130 + dy)
+    p = picture[top : 206 + dy, left : 460 + dx].astype(np.int16)
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     brown = (r > 105) & (r < 215) & (r - g > 18) & (g - b > 18) & (r - b > 50)
-    spots = [(x + left, y + top) for x, y in _spots(_share(brown, 7, 13), 0.5, 14, 6)]
+    spots = _spots(_share(brown, 7, 13), 0.5, 14, 6)
+    spots = [(x + left - dx, y + top - dy) for x, y in spots]
     # Not the railing above the main deck, nor what grows on the outside of the bow.
     return [
-        (x / 640, y / 360)
+        ((x + dx) / 640, (y + dy) / 360)
         for x, y in spots
         if x > 172 and (y > 147 or not 235 < x < 400) and (x < 400 or y < 192 - (x - 400) / 4)
     ]
@@ -105,7 +153,8 @@ def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple
             (r > g + 14) & (b > g + 20) & (r > 85) & (r < 215)
         )
         hair = (g > r + 18) & (b > g - 8) & (g > 135) & (r > 75) & (b > r + 20)
-        fish[196 - top :] = False  # what grows on the hull
+        fish |= (r - g > 36) & (b > g - 5) & (r > 115) & (r < 215)  # his hood, from behind
+        fish[196 + shift[1] - top :] = False  # what grows on the hull
     for x, y in STANDS:  # their tops have the color of hair
         blank(hair, x - 12, y - 22, x + 13, y + 14)
     fish[_glow(rgb)[top : top + p.shape[0], left : left + p.shape[1]]] = False
@@ -157,7 +206,9 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
     global _known_deck
     deck = at(DECK)
     # A deck full of holes and beasts is hard to recognize, but its color stays the same.
-    if _known_deck is not None and (np.abs(deck - _known_deck).max(1) < 20).sum() >= 2:
+    if _known_deck is not None and (
+        (np.abs(deck - _known_deck).max(1) < 20).sum() >= 2 or _tinted_shift(rgb) is not None
+    ):
         return DECK_COLOR / _known_deck
     color = np.median(deck, axis=0)
     if color.max() < 90 or (np.abs(deck - color).max(1) < 24).sum() < 4:
@@ -171,6 +222,53 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
         return None
     _known_deck = np.maximum(color, 1)
     return gain
+
+
+_last_shift: tuple = (None, None)
+
+
+def _tinted_shift(rgb: np.ndarray) -> tuple[int, int] | None:
+    """Where the ship is in waters whose light we know. In some battles the view lies lower than
+    usual for the whole fight, and the AI once fought one of those blind."""
+    global _last_shift
+    known, answer = _last_shift
+    if known is rgb:
+        return answer
+    small = rgb.reshape(90, 4, 160, 4, 3).mean((1, 3)) * (DECK_COLOR / _known_deck)
+    small = np.clip(small, 0, 255)
+    small = (
+        small + np.roll(small, 1, 0) + np.roll(small, 1, 1) + np.roll(small, (1, 1), (0, 1))
+    ) / 4
+    r, g, b = small[..., 0], small[..., 1], small[..., 2]
+    blue = (b > r + 12) & (b > 90)
+    pale = (r > 140) & (abs(r - b) < 40) & (abs(r - g) < 30)
+    wide, high = WIDE[0] // 4, WIDE[1] // 4
+    stands, deck = _count(blue, STANDS, wide, high), _count(pale, DECK, wide, high)
+    plates, water = _count(~pale, PEDESTALS, wide, high), _count(~pale, WATER, wide, high)
+    ys, xs = np.nonzero((stands >= 2) & (deck >= 4) & (water >= 4) & (plates >= 2))
+    answer = None
+    if len(ys):
+        dx, dy = (xs - wide) * 4, (ys - high) * 4
+        score = (stands + deck + plates)[ys, xs]
+        best = np.flatnonzero(score == score.max())  # several next to each other: the middle one
+        off = abs(dx[best] - np.median(dx[best])) + abs(dy[best] - np.median(dy[best]))
+        n = best[int(off.argmin())]
+        # At its usual place this comes out as (-4, 8), as the blurring moves things a little.
+        answer = (int(dx[n]) + 4, int(dy[n]) - 8)
+        if max(abs(answer[0]), abs(answer[1])) <= 8:
+            answer = (0, 0)
+    _last_shift = rgb, answer
+    return answer
+
+
+def _count(mask: np.ndarray, spots, wide: int, high: int) -> np.ndarray:
+    """For each shift, how many of the spots have the right color."""
+    room = np.pad(mask, ((high, high), (wide, wide))).astype(np.int8)
+    total = np.zeros((2 * high + 1, 2 * wide + 1), np.int8)
+    for x, y in spots:
+        top, left = (y + 2) // 4, (x + 2) // 4
+        total += room[top : top + 2 * high + 1, left : left + 2 * wide + 1]
+    return total
 
 
 def forget_light() -> None:
@@ -211,20 +309,13 @@ def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, in
     pale = (r > 150) & (r - b >= 0) & (r - b < 45)
     wide, high = slack[0] // 4, slack[1] // 4
 
-    def count(mask: np.ndarray, spots) -> np.ndarray:
-        """For each shift, how many of the spots have the right color."""
-        room = np.pad(mask, ((high, high), (wide, wide))).astype(np.int8)
-        total = np.zeros((2 * high + 1, 2 * wide + 1), np.int8)
-        for x, y in spots:
-            top, left = (y + 2) // 4, (x + 2) // 4
-            total += room[top : top + 2 * high + 1, left : left + 2 * wide + 1]
-        return total
-
-    stands, deck = count(blue, STANDS), count(pale, DECK)
+    stands, deck = _count(blue, STANDS, wide, high), _count(pale, DECK, wide, high)
     water = (b > r + 30) & (b > 90)
-    ys, xs = np.nonzero((stands >= 3) & (deck >= 4) & (count(water, WATER) >= 3))
+    ys, xs = np.nonzero((stands >= 3) & (deck >= 4) & (_count(water, WATER, wide, high) >= 3))
     if not len(ys):
-        return (0, 0) if plain(rgb)[1] else None
+        if not plain(rgb)[1]:
+            return None
+        return _tinted_shift(rgb) or (0, 0)
     dx, dy = (xs - wide) * 4, (ys - high) * 4
     n = np.lexsort((abs(dx) + abs(dy), -(stands + deck)[ys, xs]))[0]
     return int(dx[n]), int(dy[n])
@@ -271,6 +362,7 @@ def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]
     wood = (r > 95) & (r < 188) & (r - g >= 13) & (r - g < 50) & (r - b >= 14) & (g - b < 30)
     if strange:  # shaded parts of the deck come out brownish
         wood &= (r - b >= 40) & (r - g >= 18)
+        wood[:] = False  # none lie about there: it was Todd's hood, or a broken board
     pier = _share(wood, 25, 25) > 0.55  # boards all over, rather than one plank
     out = {}
     for kind, spots in (
@@ -298,7 +390,7 @@ def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]
 
 def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
     """The four places for a cannon: which have one, and which are empty. A cannon is dark."""
-    rgb, _ = plain(rgb)
+    seen, (rgb, _) = rgb, plain(rgb)
     out = {"cannon": [], "stand": []}
     for x, y in STANDS:
         a, b = x + shift[0], y + shift[1]
@@ -308,7 +400,7 @@ def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
         if y < 177:  # there it sticks out over the water, and its shield stays in sight
             q = rgb[max(0, b - 29) : max(0, b - 17), max(0, a - 6) : a + 5].astype(np.int16)
             there = q.size and float(((q.max(-1) < 125) & (q[..., 2] >= q[..., 0])).mean()) > 0.3
-            there = there or _lit(rgb, a, b - 32)
+            there = there or _lit(seen, a, b - 32)  # its lights are the same in any light
         else:
             there = float((p.max(-1) < 112).mean()) > 0.38
         kind = "cannon" if there else "stand"
@@ -331,7 +423,10 @@ def _lit(rgb: np.ndarray, x: int, y: int) -> bool:
 
 def charge(rgb: np.ndarray, at: tuple[float, float], shift: tuple[int, int] = (0, 0)) -> int:
     """How much is left in the cannon on this stand, by its lights."""
-    x, y = min(STANDS, key=lambda s: abs(s[0] + shift[0] - at[0] * 640) + abs(s[1] - at[1] * 360))
+    x, y = min(
+        STANDS,
+        key=lambda s: abs(s[0] + shift[0] - at[0] * 640) + abs(s[1] + shift[1] - at[1] * 360),
+    )
     x, y = x + shift[0], y + shift[1]
     return _lights(rgb, x, y - 32) if y - shift[1] < 177 else _lights(rgb, x, y, 18)
 
