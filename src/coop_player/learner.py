@@ -71,6 +71,8 @@ EXACT = {"plank", "ammo", "hole"}
 CARRIED = {"plank", "ammo", "cannon", "generator"}
 SEEN_BY_CODE = ("hole", "plank", "generator", "shells", "stand", "cannon", "ammo")
 USED = ("shells", "cannon", "stand", "plate", "hole")  # never to be picked up from their place
+# What a thing in our hands is good for. With empty hands, these places have nothing to offer.
+PURPOSE = {"plank": "hole", "generator": "plate", "cannon": "stand", "ammo": "cannon"}
 FETCHED = ("plank", "generator")  # what code can tell to be in someone's hands
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
@@ -795,6 +797,10 @@ class Learner:
         out = []
         if self._labelled:  # plain code sees the crab, and what the model takes for one isn't
             things = [t for t in things if t.kind != "enemy"]
+            if fit := PURPOSE.get(sailor.held):
+                things = [t for t in things if t.kind == fit]
+            elif sailor.held == "empty":
+                things = [t for t in things if t.kind not in ("plate", "hole")]
         for t in things:
             # Swinging at the deck looks like a result, because the sailor itself moves.
             if self._labelled:
@@ -811,7 +817,8 @@ class Learner:
         spot = (self.lessons.rng.uniform(0.27, 0.75), self.lessons.rng.uniform(0.38, 0.55))
         if not self._labelled or not out:
             out.append(Try("interact", "floor", spot, f"{sailor.held}: interact floor"))
-        if sailor.held != "empty":
+        useful = self._labelled and sailor.held in PURPOSE and self.clock() < sailor.took + 15
+        if sailor.held != "empty" and not useful:
             out.append(Try("drop", "it", spot, f"{sailor.held}: drop it"))
         return out
 
