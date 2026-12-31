@@ -59,6 +59,15 @@ def resuming(rgb: np.ndarray) -> bool:
     return bool(lines.mean(1).min() > 0.8)
 
 
+def asking(rgb: np.ndarray) -> bool:
+    """The question "Are you sure?" on paper in the middle, with a pink No and a teal Yes."""
+    p = rgb[190:216, 180:460].astype(int)
+    pink = (p[..., 0] > 190) & (p[..., 1] < 110) & (p[..., 2] > 80)
+    teal = (p[..., 1] > 180) & (p[..., 1] - p[..., 0] > 60) & (p[..., 2] > 150)
+    paper = rgb[158:164, 200:440].min(-1) > 170
+    return bool(paper.mean() > 0.8 and pink[:, :140].sum() > 40 and teal[:, 140:].sum() > 40)
+
+
 def menu_row(rgb: np.ndarray) -> str | None:
     """The main menu's chosen line. Its frame fades in and out, so ask about several pictures."""
     ends = {
@@ -130,6 +139,8 @@ class WayIn:
             self.log("the game is stuck for good: giving up this voyage")
             self.hopeless = False
             self._tap("green", press("interact"))
+            if asking(self.grab().rgb):
+                self._tap("green", press("interact"))  # yes
         else:
             self.log("couldn't make out Give Up, so pressing nothing")
             self._tap("green", Action((0.0, -1.0)))
