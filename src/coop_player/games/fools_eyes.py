@@ -188,6 +188,7 @@ WIDE = (120, 100)  # the same, if we know we're aboard but someone is still on t
 
 
 DECK_COLOR = np.array((190.0, 181.0, 182.0))  # in plain light
+GREEN_WATERS = np.array((145.0, 166.0, 98.0))  # the deck's color in the Forgotten Waters
 _last_light: tuple = (None, None)
 _known_deck: np.ndarray | None = None  # its color in the strange light we're in
 
@@ -205,11 +206,18 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
 
     global _known_deck
     deck = at(DECK)
+    # In these waters everything is tinted alike. The cook's shop has a ship's layout, but is blue.
+    middle = rgb[100:250].reshape(-1, 3).mean(0)
+    green = middle[1] > 1.4 * middle[2]
     # A deck full of holes and beasts is hard to recognize, but its color stays the same.
-    if _known_deck is not None and (
+    alike = _known_deck is not None and green == (_known_deck[1] > 1.4 * _known_deck[2])
+    if alike and (
         (np.abs(deck - _known_deck).max(1) < 20).sum() >= 2
         or _tinted_shift(rgb, _known_deck) is not None
     ):
+        return DECK_COLOR / _known_deck
+    if _known_deck is None and green and _tinted_shift(rgb, GREEN_WATERS) is not None:
+        _known_deck = GREEN_WATERS
         return DECK_COLOR / _known_deck
     color = np.median(deck, axis=0)
     if color.max() < 90 or (np.abs(deck - color).max(1) < 24).sum() < 4:

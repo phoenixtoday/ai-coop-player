@@ -701,7 +701,7 @@ def test_undoes_the_light_of_strange_waters(monkeypatch):
     for x, y in fools_eyes.STANDS:
         sea[y - 8 : y + 9, x - 8 : x + 9] = (75, 125, 85)
     picture, strange = plain(sea)
-    assert strange and np.abs(picture[160, 262].astype(int) - (190, 181, 182)).max() < 4
+    assert strange and np.abs(picture[160, 262].astype(int) - (190, 181, 182)).max() < 6
     assert ship_shift(sea) == (0, 0)
     assert sailors(sea) == {}, "the deck is green here, but it isn't the fish"
     sea = sea.copy()
@@ -971,7 +971,11 @@ def test_does_not_take_a_beach_for_a_deck(monkeypatch):
 def test_a_false_boarding_does_not_move_the_ship_on_the_map(tmp_path):
     learner = make(tmp_path, Deck())
     learner.placed, learner.chart = True, learner.island
+    learner._labelled = True
     learner.island.goal, learner._last_cell = (47, 22), (26, 24)
+    learner.boarded()
+    assert learner.island.goal == (47, 22), "we're at sea, so that isn't where the ship lies"
+    learner._boarded, learner._docked = False, True
     learner.boarded()
     assert learner.island.goal == (26, 24)
     learner.stepped_off()
@@ -999,3 +1003,14 @@ def test_the_gunner_keeps_to_one_enemy_and_gets_shells(tmp_path, monkeypatch):
     assert learner._empty_gun() is None, "no cannon in sight"
     learner._gunner, learner._dry = learner.sailors[0], (gun, 0.0)
     assert learner._empty_gun() == (gun, (0.5, 0.5))
+
+
+def test_known_waters_are_recognized_only_if_all_is_tinted(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
+    low = swamp(64)
+    assert ship_shift(low) is not None, "these waters are known, wherever the view is"
+    for known in (None, fools_eyes.GREEN_WATERS):
+        monkeypatch.setattr(fools_eyes, "_known_deck", known)
+        shop = low.copy()
+        shop[..., 2] = 130  # laid out alike, but blue
+        assert not plain(shop)[1] and ship_shift(shop) is None

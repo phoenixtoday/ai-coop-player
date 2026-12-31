@@ -778,9 +778,10 @@ class Learner:
         took, chart = round(self.clock() - self._game_began), self.chart
         note = "" if self._from_start else " (joined halfway)"
         self.log(f"ABOARD after {took} s{note}; from the start before: {self.island.seconds}")
-        if self._from_start:
+        at_pier = self._docked or not self._labelled  # at sea, where we were says nothing
+        if self._from_start and at_pier:
             self.island.seconds.append(took)
-        if self.placed:
+        if self.placed and at_pier:
             self._goal_before, chart.goal = chart.goal, self._last_cell
         led_here = set()
         for s in chart.sights:  # which landmarks lead somewhere is worth knowing
