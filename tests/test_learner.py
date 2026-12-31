@@ -976,3 +976,26 @@ def test_a_false_boarding_does_not_move_the_ship_on_the_map(tmp_path):
     assert learner.island.goal == (26, 24)
     learner.stepped_off()
     assert learner.island.goal == (47, 22)
+
+
+def test_the_gunner_keeps_to_one_enemy_and_gets_shells(tmp_path, monkeypatch):
+    learner = make(tmp_path, Deck())
+    learner._labelled = learner._aboard = True
+    left, right, gun = (0.3, 0.2), (0.6, 0.2), (0.44, 0.42)
+    looks = [0]
+
+    def flies(rgb, shift=(0, 0)):
+        looks[0] += 1
+        return [left, right] if looks[0] % 2 else [right, left]
+
+    for name, sees in (("flies", flies), ("red_frogs", lambda *_: []), ("spiders", lambda *_: [])):
+        monkeypatch.setattr(fools_eyes, name, sees)
+    monkeypatch.setattr(fools_eyes, "loaded", lambda *_: False)
+    rgb = learner.feed.grab().rgb
+    assert {learner._enemy(rgb, gun, near=(0.55, 0.2)) for _ in range(4)} == {right}
+
+    monkeypatch.setattr(learner, "_quick", lambda rgb: [Thing("shells", 0.5, 0.5)])
+    learner._foe_seen = learner.clock()
+    assert learner._empty_gun() is None, "no cannon in sight"
+    learner._gunner, learner._dry = learner.sailors[0], (gun, 0.0)
+    assert learner._empty_gun() == (gun, (0.5, 0.5))

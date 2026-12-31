@@ -300,6 +300,7 @@ class Learner:
         self._gunner: Sailor | None = None  # stays at a cannon, in a thread of its own
         self._post: threading.Thread | None = None
         self._relieved = False
+        self._dry: tuple | None = None  # the manned cannon, if it's empty, and since when
         self._waits: float | None = None  # since when the wheel is all that's left to do
         self._wheel_after = -math.inf
         self._reloading = False  # which is worth more than one more ball put out
@@ -1313,7 +1314,7 @@ class Learner:
         """On the upper side of the ship, wherever that is in the picture."""
         return at[1] < 0.49 + self._shift[1] / 360
 
-    def _enemy(self, rgb: np.ndarray, gun=None) -> tuple[float, float] | None:
+    def _enemy(self, rgb: np.ndarray, gun=None, near=None) -> tuple[float, float] | None:
         """Something big to shoot at, on this cannon's side if there is any."""
         if self._docked:
             return None
@@ -1321,6 +1322,8 @@ class Learner:
             return at
         seen = fools_eyes.spiders(rgb)
         seen += fools_eyes.red_frogs(rgb, self._shift) + fools_eyes.flies(rgb, self._shift)
+        if near:  # keep to one, as turning the cannon back and forth hits nothing
+            seen.sort(key=lambda at: math.dist(at, near))
         if gun:
             seen.sort(key=lambda at: self._upper(at) != self._upper(gun))
         return seen[0] if seen else None
@@ -1714,6 +1717,8 @@ class Learner:
             return None
         rgb = self.feed.grab().rgb
         seen = {kind: [t[1:] for t in self._quick(rgb) if t.kind == kind] for kind in SEEN_BY_CODE}
+        if self._gunner and (dry := self._dry) and seen["shells"]:
+            return dry[0], seen["shells"][0]  # someone stands there waiting for it
         if not seen["cannon"] or not seen["shells"]:
             return None
         empty = [g for g in seen["cannon"] if not fools_eyes.loaded(rgb, g, self._shift)]
@@ -1893,7 +1898,7 @@ class Learner:
             except FeedStalled:
                 pass
             sailor.stuck = 1
-            self._gunner = None
+            self._gunner = self._dry = None
         if self._labelled and hits:
             self.lessons.learn("shoot the cannon", good=hits)
         self.log(
@@ -1918,12 +1923,16 @@ class Learner:
                 return hits, "the crab came aboard"
             if before is not None and now > hit_at + 0.5 and fools_eyes.struck(rgb, before):
                 hits, hit_at = hits + 1, now
-            if new := self._enemy(rgb, gun):
+            if new := self._enemy(rgb, gun, near=at):
                 at, seen, before = new, now, rgb
                 self._foe, self._foe_seen = new, now
             if fools_eyes.loaded(rgb, gun, self._shift):
                 lit = now
-            elif now > lit + 15:
+            if now <= lit + 0.4:
+                self._dry = None
+            elif self._dry is None:
+                self._dry = gun, now  # the other one can't see that, with us in front of it
+            if now > lit + 15:
                 return hits, "there are no shells"
             away = (away or now) if self._upper(at) != self._upper(gun) else None
             if away and now > away + 1:
