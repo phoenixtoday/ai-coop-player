@@ -26,3 +26,18 @@ def crab(rgb: np.ndarray) -> tuple[float, float] | None:
 def health(rgb: np.ndarray) -> int:
     """How much white is in the ship's health marks. Full is about 68, sunk is nothing."""
     return int((rgb[22:34, 39:62].min(-1) > 200).sum())
+
+
+def on_ship(rgb: np.ndarray) -> bool:
+    """The ship at its place in the middle: its blue stands and its pale deck, where they belong."""
+    if rgb.shape[:2] != SIZE:
+        return False
+
+    def color(x: int, y: int) -> np.ndarray:
+        return rgb[y - 5 : y + 6, x - 5 : x + 6].reshape(-1, 3).mean(0)
+
+    stands = [color(x, y) for x in (281, 351) for y in (143, 211)]
+    deck = [color(*at) for at in ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))]
+    blue = sum(c[2] > c[0] + 15 and 90 < c[2] < 215 for c in stands)
+    pale = sum(c[0] > 150 and 0 <= c[0] - c[2] < 45 for c in deck)
+    return blue >= 3 and pale >= 4  # sailors or a crab may hide one or two

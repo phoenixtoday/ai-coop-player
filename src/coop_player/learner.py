@@ -27,10 +27,10 @@ from .brains.live import point_at
 from .brains.model import ERRORS
 from .companion.memory import default_path
 from .controls import IDLE, Action
-from .explore import CELL, Atlas, Chart, MoveTracker, Sight, moving, scrolled
+from .explore import CELL, Atlas, Chart, MoveTracker, Sight, Views, moving, scrolled
 from .feed import FeedStalled
 from .games.base import Thing
-from .games.fools_eyes import crab, health
+from .games.fools_eyes import crab, health, on_ship
 from .games.fools_screens import WayIn, screen
 from .vision import _blur
 
@@ -53,7 +53,6 @@ LOOK_FOR = {
 LANDMARKS = {"pier", "ship"}
 ASHORE = ("pier", "ship", "plate", "marker")  # fewer things to look for, so a quicker answer
 ON_DECK = tuple(k for k in LOOK_FOR if k not in LANDMARKS)
-PLATE_GAPS = (0.108, 0.216)  # the three plates on the deck are always this far apart
 EXACT = {"plank", "ammo", "hole"}
 CARRIED = {"plank", "ammo", "cannon"}
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
@@ -207,9 +206,12 @@ class Learner:
         self.way_in = WayIn(outputs, feed.grab, sleep, log)
         self._where = ""
         self.atlas = Atlas(lessons.path.with_name("ship_of_fools_maps.json"))
-        self.chapter = "?0"  # a question mark: we joined halfway, so the start isn't known
-        self._origin: tuple[float, float] | None = None
-        self._began = 0.0
+        self.island = self.chart = self.atlas.chart("island")
+        self.views = Views(lessons.path.with_name("ship_of_fools_views"))
+        self.placed = False  # do we know where on the island we are?
+        self._from_start = False  # did we see this game begin?
+        self._aboard = False
+        self._last_cell: tuple[int, int] | None = None  # the last place ashore
         self._heading = (1, 0)
         self._bumps = 0
         self._mapped = 0
@@ -239,8 +241,8 @@ class Learner:
         for attempt in range(2):
             if at := self._wiggle(sailor):
                 sailor.tracker, sailor.stuck = MoveTracker(*at), 0
-                if sailor.before:  # so that places on the map stay where they are
-                    sailor.tracker.carry_on(sailor.before, self.feed.grab().rgb)
+                if not self.on_deck():
+                    self.place(sailor)
                 self.log(f"{sailor.name}: found myself at {at[0]:.2f}, {at[1]:.2f}")
                 return True
             if attempt == 0:
@@ -319,20 +321,25 @@ class Learner:
         return False
 
     def cell(self, sailor: Sailor) -> tuple[int, int]:
-        """Where we are on this chapter's map."""
+        """Where we are on the map."""
         t = sailor.tracker
-        x, y = (t.x - t.scroll[0]) * 16 / 9, t.y - t.scroll[1]
-        if self._origin is None:
-            self._origin = (x, y)
-        return self._cell_at(x, y)
+        return self._cell_at((t.x - t.scroll[0]) * 16 / 9, t.y - t.scroll[1])
 
-    def _cell_at(self, x: float, y: float) -> tuple[int, int]:
-        ox, oy = self._origin
-        return math.floor((x - ox) / CELL + 0.5), math.floor((y - oy) / CELL + 0.5)
+    @staticmethod
+    def _cell_at(x: float, y: float) -> tuple[int, int]:
+        return math.floor(x / CELL + 0.5), math.floor(y / CELL + 0.5)
 
     def explore(self, sailor: Sailor, seconds: float = 6.0) -> None:
-        """Walk to where this chapter ended last time, or else to ground we don't know yet."""
-        chart, end = self.atlas.chart(self.chapter), self.clock() + seconds
+        """Walk to where we once boarded the ship, or else to ground we don't know yet."""
+        rgb, t = self.feed.grab().rgb, sailor.tracker
+        if screen(rgb) != "game":
+            return
+        t.update(rgb)
+        if not self.placed:
+            self.place(sailor)
+        elif known := self.views.locate(rgb, near=t.scroll):  # small errors add up otherwise
+            t.scroll = list(known)
+        chart, end = self.chart, self.clock() + seconds
         route, best, progress = [], math.inf, self.clock()
         lure = None
         while self.clock() < end and not self.stop():
@@ -341,11 +348,13 @@ class Learner:
                 break
             sailor.tracker.update(frame.rgb)
             if sailor.tracker.lost:
-                self.log("   the scene jumped, so starting a new map")
+                self.log("   the scene jumped")
                 sailor.output.release_all()
-                self.new_chapter("?" + self.chapter.strip("?"))
+                sailor.tracker = sailor.before = None
                 return
-            here = self.cell(sailor)
+            here = self._last_cell = self.cell(sailor)
+            if self.placed:
+                self.views.add(frame.rgb, sailor.tracker.scroll)
             chart.here_now.add(here)
             chart.walked.add(here)
             chart.walls.discard(here)
@@ -385,8 +394,7 @@ class Learner:
                 best, progress = math.inf, now
             t = sailor.tracker
             x, y = (t.x - t.scroll[0]) * 16 / 9, t.y - t.scroll[1]
-            dx = self._origin[0] + route[0][0] * CELL - x
-            dy = self._origin[1] + route[0][1] * CELL - y
+            dx, dy = route[0][0] * CELL - x, route[0][1] * CELL - y
             far = math.hypot(dx, dy) or 1e-6
             if far < best - 0.008:
                 best, progress = far, now
@@ -439,30 +447,53 @@ class Learner:
             self.log(f"   walking to a {lure.kind} at {lure.cell}")
         return lure
 
-    def new_chapter(self, name: str) -> None:
-        self.chapter, self._origin, self._began = name, None, self.clock()
-        chart = self.atlas.chart(name)
-        chart.here_now, chart.search, chart.sights = set(), None, []
+    def new_game(self) -> None:
+        self._game_began, self._from_start = self.clock(), True
+        self._heard, self._aboard, self._last_cell = [], False, None
+        for chart in (self.island, self.chart):
+            chart.here_now, chart.search, chart.sights = set(), None, []
         self._heading, self._bumps = (1, 0), 0
         for each in self.sailors:
             each.tracker = each.before = None
 
-    def end_chapter(self) -> None:
-        """The story moved on. Remember where, and how long it took."""
-        chart, leader = self.atlas.chart(self.chapter), self.sailors[0]
-        took = self.clock() - self._began
-        if leader.tracker and self._origin:
-            chart.goal = self.cell(leader)
-            chart.walked.add(chart.goal)
-            for s in chart.sights:  # which landmarks lead somewhere is worth knowing
-                if s.tried or math.dist(s.cell, chart.goal) <= 6:
-                    near = math.dist(s.cell, chart.goal) <= 6
-                    self.lessons.learn(f"walk to {s.kind}", good=int(near), bad=int(not near))
-        chart.seconds.append(round(took, 1))
-        self.log(f"   chapter {self.chapter} took {took:.0f} s; before: {chart.seconds[:-1]}")
+    def boarded(self) -> None:
+        """We got to the ship. Remember from where, and how long it took."""
+        self._aboard = True
+        if self._last_cell is None:
+            return  # we were already here when we began
+        took, chart = round(self.clock() - self._game_began), self.chart
+        note = "" if self._from_start else " (joined halfway)"
+        self.log(f"ABOARD after {took} s{note}; from the start before: {self.island.seconds}")
+        if self._from_start:
+            self.island.seconds.append(took)
+        if self.placed:
+            chart.goal = self._last_cell
+        for s in chart.sights:  # which landmarks lead somewhere is worth knowing
+            near = math.dist(s.cell, self._last_cell) <= 6
+            if s.tried or near:
+                self.lessons.learn(f"walk to {s.kind}", good=int(near), bad=int(not near))
         self.atlas.save()
-        mark = "?" if self.chapter.startswith("?") else ""
-        self.new_chapter(f"{mark}{int(self.chapter.strip('?')) + 1}")
+
+    def place(self, sailor: Sailor) -> None:
+        """Work out where on the island we are, from views we know or from where we just were."""
+        rgb = self.feed.grab().rgb
+        known = self.views.locate(rgb)
+        if known:
+            sailor.tracker.scroll = list(known)
+            sailor.tracker._old = rgb
+            if not self.placed:
+                self.log("   I know this place")
+            self.placed, self.chart = True, self.island
+            return
+        if sailor.before:
+            sailor.tracker.carry_on(sailor.before, rgb)
+            if not sailor.tracker.lost:
+                return
+            sailor.tracker.lost = False
+        # Nowhere we know. The first place ever starts the map; otherwise use a loose sheet.
+        self.placed = not self.views.views
+        self.chart = self.island if self.placed else Chart()
+        self.log("   a new map" if self.placed else "   I don't know this place yet")
 
     def window(self, at: tuple[float, float], seconds: float = 0.35, r=None) -> list[np.ndarray]:
         """A few pictures of the area around a place."""
@@ -515,22 +546,15 @@ class Learner:
         return [t._replace(x=t.x + dx, y=t.y + dy) for t in self.spotter.things]
 
     def on_deck(self) -> bool:
-        """On the ship, rather than on the way somewhere. Holds until the view moves away."""
+        """On the ship. Holds until the view moves away, whatever may hide the deck."""
         now = self.feed.grab().rgb
-        if self._deck is not None:
-            shift = scrolled(self._deck, now)
-            if shift and math.hypot(*shift) < 12:
-                return True
-        self._deck = now if self._sees_deck() else None
+        if on_ship(now):
+            self._deck = now
+            return True
+        shift = None if self._deck is None else scrolled(self._deck, now)
+        if shift is None or math.hypot(*shift) >= 12:
+            self._deck = None
         return self._deck is not None
-
-    def _sees_deck(self) -> bool:
-        things = self.seen()
-        plates = [t for t in things if t.kind == "plate"]
-        return any(
-            abs(a.y - b.y) < 0.03 and any(abs(abs(a.x - b.x) - gap) < 0.015 for gap in PLATE_GAPS)
-            for i, a in enumerate(plates) for b in plates[i + 1 :]
-        )  # fmt: skip
 
     def wanted(self) -> Thing | None:
         """The thing the game's marker hangs over: the nearest one below it."""
@@ -582,9 +606,7 @@ class Learner:
             self._marker = self._maybe = None
             self._talked = True
             if where == "join":
-                self.new_chapter("0")  # a new game always starts at the same place
-                self._game_began = self.clock()
-                self._heard = []
+                self.new_game()
             self.way_in.step(where)
             return
         if where == "talk":
@@ -595,7 +617,6 @@ class Learner:
                     self.log("a conversation we've had before")
                 else:
                     self.moved_on("a new conversation started")
-                    self.end_chapter()
             self.press(sailor, "interact")
             self.log("a conversation: moving it on")
             self.sleep(1.0)
@@ -603,6 +624,11 @@ class Learner:
         self._talked = False
         ashore = not self.on_deck()
         self.spotter.kinds = ASHORE if ashore else ON_DECK
+        if not ashore and not self._aboard:
+            self.boarded()
+            for each in self.sailors:
+                each.tracker = None
+        self._aboard = not ashore
         if ashore and sailor is not self.sailors[0]:
             return  # the view follows one who walks; two would pull it apart
         if sailor.tracker is None or sailor.stuck >= 2:
@@ -835,7 +861,7 @@ class Learner:
     def run(self, seconds: float, stop=lambda: False) -> None:
         end = self.clock() + seconds
         self.stop = lambda: stop() or self.clock() > end
-        self._began = self.clock()
+        self._game_began = self.clock()
         n = 0
         for sailor in self.sailors:  # a crosshair left over the deck would hide what's under it
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)

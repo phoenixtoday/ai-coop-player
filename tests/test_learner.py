@@ -54,7 +54,7 @@ class Deck:
 # A deck with some texture, since scrolling is measured from it.
 BOARDS = np.random.default_rng(2).integers(100, 140, (45, 80, 3), np.uint8)
 BOARDS = BOARDS.repeat(8, 0).repeat(8, 1)
-PLATES = [Thing("plate", 0.2, 0.3), Thing("plate", 0.308, 0.3)]  # so it knows this is a deck
+PLATES = [Thing("plate", 0.2, 0.3), Thing("plate", 0.308, 0.3)]
 
 
 class Spotter:
@@ -75,10 +75,12 @@ class Spotter:
 
 def make(tmp_path, deck):
     lessons = Lessons(tmp_path / "lessons.json", random.Random(3))
-    return Learner(
+    learner = Learner(
         deck, Spotter(deck), {"blue": deck}, lessons, tmp_path / "run",
         log=lambda _: None, clock=lambda: deck.now, sleep=deck.sleep,
     )  # fmt: skip
+    learner.on_deck = lambda: True
+    return learner
 
 
 def test_finds_itself_tries_things_and_measures_what_worked(tmp_path):

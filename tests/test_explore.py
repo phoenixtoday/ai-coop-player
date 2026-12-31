@@ -59,14 +59,16 @@ class Blind:
     looks, things, frame = 0, [], None
 
 
-def play(tmp_path, seed):
+def play(tmp_path, seed, start=(1000.0, 600.0)):
     island = Island()
+    island.x, island.y = start
     learner = Learner(
         island, Blind(), {"green": island}, Lessons(tmp_path / "l.json", random.Random(seed)),
         log=lambda _: None, clock=lambda: island.now, sleep=island.sleep,
     )  # fmt: skip
-    learner.new_chapter("0")
-    learner.run(240, stop=lambda: island.arrived is not None and island.now > island.arrived + 2)
+    learner.on_deck = lambda: island.arrived is not None
+    learner.new_game()
+    learner.run(300, stop=lambda: learner._aboard)
     return island, learner
 
 
@@ -94,10 +96,13 @@ def test_knows_where_it_is_while_the_view_scrolls():
 def test_finds_the_way_and_goes_straight_there_next_time(tmp_path):
     first, learner = play(tmp_path, 1)
     assert first.arrived is not None, "never found where the story goes on"
-    assert learner.progress == 1 and learner.chapter == "1"
+    assert learner.progress == 1
     second, _ = play(tmp_path, 2)
     assert second.arrived is not None and second.arrived < max(12, 0.7 * first.arrived)
-    assert len(Atlas(tmp_path / "ship_of_fools_maps.json").chart("0").seconds) == 2
+    assert len(Atlas(tmp_path / "ship_of_fools_maps.json").chart("island").seconds) == 2
+    # Dropped somewhere else on the same island, it knows the place and still goes there.
+    third, learner = play(tmp_path, 3, start=(900.0, 720.0))
+    assert learner.placed and third.arrived is not None and third.arrived < 25
 
 
 def test_goes_round_a_wall():
@@ -137,8 +142,9 @@ def test_walks_to_a_landmark_seen_twice(tmp_path):
         island, eyes, {"green": island}, Lessons(tmp_path / "l.json", random.Random(1)),
         log=said.append, clock=lambda: island.now, sleep=sleep,
     )  # fmt: skip
-    learner.new_chapter("0")
-    learner.run(240, stop=lambda: island.arrived is not None and island.now > island.arrived + 2)
+    learner.on_deck = lambda: island.arrived is not None
+    learner.new_game()
+    learner.run(300, stop=lambda: learner._aboard)
     assert any("walking to a pier" in line for line in said)
     assert not any("walking to a ship" in line for line in said)
     assert island.arrived is not None and learner.lessons.counts["walk to pier"][0] == 1
@@ -154,7 +160,7 @@ def test_the_map_holds_after_losing_itself(tmp_path):
     )  # fmt: skip
     me = learner.sailors[0]
     assert learner.find(me)
-    learner.cell(me)
+    first = learner.cell(me)[0]
     start = island.x
     for _ in range(3):
         for _ in range(8):
@@ -164,4 +170,4 @@ def test_the_map_holds_after_losing_itself(tmp_path):
         island.release_all()
         me.tracker = None
         assert learner.find(me)
-    assert abs(learner.cell(me)[0] - (island.x - start) / 28.8) <= 1.2
+    assert abs(learner.cell(me)[0] - first - (island.x - start) / 28.8) <= 1.2

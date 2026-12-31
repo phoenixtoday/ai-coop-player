@@ -482,7 +482,7 @@ def cmd_learn(args) -> int:
         "changed_something": learner.changed,
         "could_not_get_there": learner.no_way,
         "ships_lost": learner.lost,
-        "seconds_per_chapter": {k: c.seconds for k, c in learner.atlas.charts.items()},
+        "seconds_from_start_to_ship": learner.island.seconds,
         "times_the_goal_moved_on": learner.progress,
         "looks": spotter.looks,
         "seconds_a_look": _middle(spotter.model.seconds),

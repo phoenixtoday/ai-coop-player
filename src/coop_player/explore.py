@@ -29,6 +29,12 @@ def _edges(rgb: np.ndarray) -> np.ndarray:
 
 def scrolled(old: np.ndarray, new: np.ndarray) -> tuple[int, int] | None:
     """How many pixels the scene moved on screen (right, down). None if the pictures don't match."""
+    shift, alike = compare(old, new)
+    return shift if alike > 0.35 else None
+
+
+def compare(old: np.ndarray, new: np.ndarray) -> tuple[tuple[int, int], float]:
+    """The best guess of how far the scene moved, and how alike the pictures are then."""
     a, b = _edges(old), _edges(new)
     height, width = a.shape
     window = np.hanning(height)[:, None] * np.hanning(width)[None]
@@ -52,7 +58,47 @@ def scrolled(old: np.ndarray, new: np.ndarray) -> tuple[int, int] | None:
         return float((p * q).sum() / (math.sqrt((p * p).sum() * (q * q).sum()) + 1e-6))
 
     best = max(options, key=match)
-    return (best[0] * 2, best[1] * 2) if match(best) > 0.35 else None
+    return (best[0] * 2, best[1] * 2), match(best)
+
+
+class Views:
+    """Pictures of places we've been, to recognize where we are. Kept in the person's home."""
+
+    APART = 0.3  # a new view for each third of a picture walked
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.views: list[tuple[tuple[float, float], np.ndarray]] = []  # scrolling, picture
+        for path in sorted(folder.glob("*.npz")):
+            try:
+                with np.load(path) as f:
+                    self.views.append((tuple(float(v) for v in f["scroll"]), f["rgb"]))
+            except (OSError, ValueError, KeyError):
+                continue  # a damaged view is no loss
+
+    def add(self, rgb: np.ndarray, scroll) -> None:
+        if any(math.dist(scroll, at) < self.APART for at, _ in self.views):
+            return
+        self.views.append((tuple(scroll), rgb.copy()))
+        self.folder.mkdir(parents=True, exist_ok=True)
+        name = self.folder / f"{len(self.views):04d}.npz"
+        np.savez_compressed(name, scroll=np.array(scroll), rgb=rgb)
+
+    def locate(self, rgb: np.ndarray, near=None) -> tuple[float, float] | None:
+        """How far the scene is scrolled here, going by the places we know."""
+        height, width = rgb.shape[:2]
+        found = []
+        for at, view in self.views:
+            if near is not None and math.dist(at, near) > 0.8:
+                continue
+            (dx, dy), alike = compare(view, rgb)
+            if alike > 0.3:
+                found.append((alike, (at[0] + dx / width, at[1] + dy / height)))
+        if not found:
+            return None
+        alike, best = max(found)
+        agree = sum(math.dist(best, other) < 0.03 for _, other in found)
+        return best if alike > 0.5 or agree >= 2 else None
 
 
 class MoveTracker:
