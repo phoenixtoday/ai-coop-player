@@ -51,10 +51,21 @@ Works, tested on Linux only (Python 3.13):
 - Video is 640x360, 20 pictures a second, about 30 ms old. A command comes 1.3 s after the picture.
   Finding everything on the deck (`point_at`) takes about 5 s.
 - `coop-player learn` plays both sailors: Todd by `outputs/gamescope.py` (keys only the game gets),
-  Hink by a controller with its own name, because Proton hides Xbox ones. It got from the menus into
-  a local game, and once repaired the tutorial's hole, which moved the story on. It hasn't won a
-  battle. The scoring was changed after that and hasn't earned a credit in the real game yet.
-- On the island the view scrolls, which `MoveTracker` can't handle, so walking fails there. Next step.
+  Hink by a controller with its own name, because Proton hides Xbox ones. From the main menu it
+  starts a local game, walks to the ship (51 to 89 s in 10 fresh starts, with no clear trend), sails,
+  mends the hole and fights the tutorial's crab. **It has got past the crab once**, in the last of
+  about ten games. That's one win, not a rate.
+- The tutorial after the crab is new: Clarity says "Place the generator" (a seashell, to be put on a
+  pedestal, the round plates) and a cannon stands on the deck. The AI doesn't know what to do there
+  and keeps talking to Clarity. Next step.
+- How the crab fight goes: three rounds of hitting it on deck, then it stands off the ship and
+  throws glowing balls. A ring shows where one lands, 3 to 4 s later. A swing held for a second and
+  let go while the ball is **in the air** sends it back; three hits end the fight. Once it has
+  landed, a swing only puts it out. After 2.75 s it blows a hole.
+- `games/fools_eyes.py` sees the sailors, crab, holes, planks, ring and ball by color, in
+  milliseconds. The model takes about 6 s a look on deck, too slow for a fight.
+- What's logged isn't always what happened: "HIT THE CRAB" misses some real hits, and earlier checks
+  counted splashes. Look at the `film` folder of a run before believing a result.
 - The model finds things well if asked in plain words ("black broken gap in the deck", not "hole").
   It can't judge whether a try worked: it said yes 18 of 18 times while nothing moved.
 - The ship lies sideways, with cannon places along the top and bottom. `games/ship.py` assumes left
@@ -77,7 +88,7 @@ camera, but haven't proved it. If the real stream does it too, look at `camera.p
 3. `coop-player press --game ship_of_fools`, as a controller, then as a keyboard. The game has a
    known fault where it ignores a second controller.
 4. Fill in the controls and the deck layout (docs/SHIP_OF_FOOLS.md).
-5. First battle.
+5. Place the generator, load and fire the cannon, then an ordinary battle.
 6. Record 300 or more screenshots, label them, train a small detector (RF-DETR Nano, Apache-2.0)
    and add it as another kind of eyes. The model then only gives commands.
 
