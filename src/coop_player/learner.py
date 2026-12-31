@@ -241,6 +241,9 @@ class Learner:
         self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
         self._labelled = False
+        self._shift = (0, 0)  # how far the ship is from its usual place on screen
+        self._dock_noted = -math.inf
+        self._goal_again = 0.0  # not going back to where we boarded before this time
         self._boarded = False  # in this game
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
@@ -460,12 +463,13 @@ class Learner:
                 self.press(sailor, "interact")
                 progress = self.clock()
                 continue
-            if chart.goal and math.dist(here, chart.goal) <= 1 and not self._wander:
+            goal = chart.goal if self.clock() >= self._goal_again else None
+            if goal and math.dist(here, goal) <= 1 and not self._wander:
                 self._halt()
                 self.press(sailor, "interact")
                 self.sleep(1.5)
                 if screen(self.feed.grab().rgb) == "game":
-                    chart.search, chart.goal = chart.goal, None
+                    chart.search, self._goal_again = chart.goal, self.clock() + 45
                     self.log("   nothing right here, so looking around")
                     route, progress = [], self.clock()
                     continue
@@ -474,9 +478,9 @@ class Learner:
                 route.pop(0)
                 best, progress, self._bumps = math.inf, now, 0
             if not route or math.dist(route[0], here) > 2.3:
-                lure = None if chart.goal or chart.search else self._lure(chart)
+                lure = None if goal or chart.search else self._lure(chart)
                 worth = self._worth if self.placed else None
-                target = self._wander or chart.goal or (lure and lure.cell)
+                target = self._wander or goal or (lure and lure.cell)
                 route = chart.route(here, target, self._heading, worth=worth)
                 if lure and (not route or self.clock() > lure.until):
                     self._dud(chart, lure)
@@ -526,6 +530,9 @@ class Learner:
             self.sleep(0.06)
         self._halt()
         self.atlas.save()
+        rgb = self.feed.grab().rgb
+        if screen(rgb) == "game" and (shift := ship_shift(rgb, WIDE)):
+            self._note_dock(rgb, shift)
         if self.folder and self.clock() - self._pictured > 12:  # to see later how it went
             from PIL import Image
 
@@ -620,7 +627,7 @@ class Learner:
         self._heard, self._aboard, self._last_cell = [], False, None
         self._spot = self._wander = None
         self._scenery = []
-        self._boarded = False
+        self._boarded, self._docked, self._goal_again = False, False, 0.0
         for chart in (self.island, self.chart):
             chart.here_now, chart.search = set(), None
             for sight in chart.sights:
@@ -704,7 +711,9 @@ class Learner:
         for t in things:
             # Swinging at the deck looks like a result, because the sailor itself moves.
             if self._labelled and t.kind != "enemy":
-                key = f"{sailor.held}: use {t.kind}"
+                if not self._aboard_too(t):
+                    continue
+                key = f"{'docked, ' * self._docked}{sailor.held}: use {t.kind}"
                 out.append(Try("use", t.kind, (t.x, t.y), key))
                 out.append(Try("use", t.kind, (t.x, t.y), key + ", holding on", long=True))
                 continue
@@ -718,6 +727,23 @@ class Learner:
         if sailor.held != "empty":
             out.append(Try("drop", "it", spot, f"{sailor.held}: drop it"))
         return out
+
+    def _note_dock(self, rgb: np.ndarray, shift: tuple[int, int]) -> None:
+        """Remember where on the island the ship lies, so that we always find back to it."""
+        known = self.views.locate(rgb)
+        if not known:
+            return
+        x, y = (316 + shift[0]) / 640, (178 + shift[1]) / 360  # the middle of the deck
+        dock = self._cell_at((x - known[0]) * 16 / 9, y - known[1])
+        if self.island.goal is None or math.dist(self.island.goal, dock) > 2:
+            self.log(f"   the ship lies at {dock}")
+            self.island.goal = dock
+            self.atlas.save()
+
+    def _aboard_too(self, thing: Thing) -> bool:
+        """Is it on our deck? The model also sees things on the shore and in the water."""
+        x, y = thing.x * 640 - self._shift[0], thing.y * 360 - self._shift[1]
+        return 165 <= x <= 480 and 105 <= y <= 222
 
     def _read_label(self, sailor: Sailor, idea: Try) -> bool:
         """The game says beside us which button does something here. False if it says nothing."""
@@ -749,7 +775,14 @@ class Learner:
         shift = ship_shift(now, WIDE if self._aboard else SLACK)
         if shift is not None:
             self._labelled = True  # this is the real game, which says what can be done
-            self._deck, self._docked = now, max(map(abs, shift)) > 12
+            docked = max(map(abs, shift)) > 12
+            if self._docked and not docked and self._aboard:
+                self._docked = False
+                self.moved_on("we set sail")
+            self._deck, self._docked, self._shift = now, docked, shift
+            if docked and self.clock() > self._dock_noted + 10:
+                self._dock_noted = self.clock()
+                self._note_dock(now, shift)
             return True
         shift = None if self._deck is None else scrolled(self._deck, now)
         if shift is None or math.hypot(*shift) >= 12:
