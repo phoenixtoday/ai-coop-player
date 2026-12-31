@@ -1014,3 +1014,31 @@ def test_known_waters_are_recognized_only_if_all_is_tinted(monkeypatch):
         shop = low.copy()
         shop[..., 2] = 130  # laid out alike, but blue
         assert not plain(shop)[1] and ship_shift(shop) is None
+
+
+def test_knows_the_first_player_as_someone_else():
+    ship = np.full((360, 640, 3), (190, 181, 182), np.uint8)
+    assert "green" not in sailors(ship)
+    ship[135:145, 300:316] = (215, 110, 85)
+    assert "green" not in sailors(ship), "only something red"
+    ship[146:158, 302:314] = 250
+    x, y = sailors(ship)["green"]
+    assert abs(x * 640 - 308) < 6 and abs(y * 360 - 140) < 6
+
+
+def test_puts_the_shells_down_when_loading_fails(tmp_path, monkeypatch):
+    learner = make(tmp_path, Deck())
+    pressed = []
+    monkeypatch.setattr(learner, "press", lambda sailor, command, *_: pressed.append(command))
+    monkeypatch.setattr(learner, "_do_there", lambda sailor, spot, *_: spot == "shells")
+    assert not learner.reload(learner.sailors[0], "gun", "shells")
+    assert pressed == ["drop"]
+
+
+def test_does_not_learn_the_light_from_a_picture_that_fades_in(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
+    dark = (swamp() * 0.6).astype(np.uint8)
+    ship_shift(dark)
+    assert fools_eyes._known_deck is None
+    ship_shift(swamp())
+    assert tuple(fools_eyes._known_deck) == (145, 166, 98)

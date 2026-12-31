@@ -302,7 +302,7 @@ class Learner:
         self._relieved = False
         self._dry: tuple | None = None  # the manned cannon, if it's empty, and since when
         self._waits: float | None = None  # since when the wheel is all that's left to do
-        self._wheel_after = -math.inf
+        self._wheel_after, self._misses = -math.inf, 0
         self._reloading = False  # which is worth more than one more ball put out
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
         self._goal_before: tuple[int, int] | None = None
@@ -1689,7 +1689,7 @@ class Learner:
         """With nothing left to do here, load the cannons and take the wheel."""
         rgb, now = self.feed.grab().rgb, self.clock()
         if not self._labelled or self._docked or not fools_eyes.wheel_waits(rgb, self._shift):
-            self._waits = None
+            self._waits, self._misses = None, 0
             return False
         self._waits = self._waits or now
         hand = next((s for s in reversed(self.crew) if s.tracker), None)
@@ -1697,8 +1697,9 @@ class Learner:
             return False
         seen = {kind: [t[1:] for t in self._quick(rgb) if t.kind == kind] for kind in SEEN_BY_CODE}
         empty = [g for g in seen["cannon"] if not fools_eyes.loaded(rgb, g, self._shift)]
-        if empty and seen["shells"] and now < self._waits + 40:
-            self.reload(hand, empty[0], seen["shells"][0])
+        if empty and seen["shells"] and now < self._waits + 40 and self._misses < 3:
+            loaded = self.reload(hand, empty[0], seen["shells"][0])
+            self._misses = 0 if loaded else self._misses + 1
             return True
         if hand.held != "empty":
             self.press(hand, "drop")
@@ -1750,6 +1751,8 @@ class Learner:
 
             took = self._do_there(sailor, shells, "interact", taken)
             done = took and self._do_there(sailor, gun, "interact", filled)
+            if not done:  # or our hands stay full, and we can't take any more
+                self.press(sailor, "drop")
         finally:
             self._reloading = False
         if self._labelled:

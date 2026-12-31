@@ -169,6 +169,15 @@ def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple
         y, x = np.unravel_index(int(share.argmax()), share.shape)
         if share[y, x] > least:
             out[name] = (float((x + left) / 640), float((y + top) / 360))
+    # In town the first player can change into someone else: white, with red hair.
+    mane = (r > 185) & (r - g > 45) & (r - g < 150) & (r - b > 25) & (g > 60)
+    white = _share(p.min(-1) > 225, 9, 9)
+    below = np.zeros_like(white)
+    below[:-12] = white[12:]
+    share = np.where(below > 0.3, _share(mane, 9, 13), 0)
+    y, x = np.unravel_index(int(share.argmax()), share.shape)
+    if share[y, x] > 0.45:
+        out["green"] = (float((x + left) / 640), float((y + top) / 360))
     return out
 
 
@@ -219,6 +228,8 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
     if _known_deck is None and green and _tinted_shift(rgb, GREEN_WATERS) is not None:
         _known_deck = GREEN_WATERS
         return DECK_COLOR / _known_deck
+    if green:  # a picture that fades in is darker, and its color would be wrong from then on
+        return None
     color = np.median(deck, axis=0)
     if color.max() < 90 or (np.abs(deck - color).max(1) < 24).sum() < 4:
         return None

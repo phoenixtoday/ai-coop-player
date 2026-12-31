@@ -63,7 +63,18 @@ Works, tested on Linux only (Python 3.13):
 - Those waters tint everything green. `fools_eyes.plain` undoes that, going by the deck, and
   remembers the light when the deck is too crowded to recognize. The enemies there: big spiders with
   a water lily on their back (`spiders`), which shoot and climb aboard, and brown frogs (`frogs`).
-  Others, such as flying beasts, a red-capped one and a totem with a beam, have no eyes yet.
+  Also flies (`flies`) and red frogs on lily pads (`red_frogs`). A totem with a beam has no eyes.
+- In some battles the view lies 56 pixels lower for the whole fight. `_tinted_shift` finds the ship
+  there. Always pass the shift on: whatever forgot to was blind in those fights.
+- Broken boards there are dark brown, and nothing sees them yet. No planks lie about on deck, so
+  mending needs planks from elsewhere. Shooting matters more.
+- A cannon holds 8 shots, gone in 4 s, and seems to freeze its aim when empty. So Hink's main job is
+  to keep the manned one loaded. Hands that stay full after a failed try can't take shells.
+- A small white arrow over the wheel (`wheel_waits`) means that nothing is left to do but sail on.
+- In town, a press next to someone can swap the first player for that character. `sailors` knows
+  Todd and a white one with red hair, both as "green".
+- Test new eyes on the `ashore-*.jpg` pictures as well. The beach, the town and the cook's shop have
+  each been taken for the ship once, and the AI then stood there for up to half an hour.
 - `plain` once took the ground in town for a deck and remembered its color, so the AI spent half an
   hour "aboard" in the cook's shop. Now the deck may not be bluer than it is red, and the light is
   forgotten after each voyage. If waters with blue light come up, that rule needs another look.
