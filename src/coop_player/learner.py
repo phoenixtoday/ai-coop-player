@@ -169,6 +169,7 @@ class Try:
     key: str
     t: float = 0.0
     result: str = ""
+    fetched: str = ""  # the lesson that brought what we used
     long: bool = False  # keep the button down for a while
 
 
@@ -182,6 +183,7 @@ class Sailor:
         self._tracker: MoveTracker | None = None
         self.before: MoveTracker | None = None  # the last one, for its count of the scrolling
         self.held = "empty"
+        self.fetched = ""  # the lesson that put it in our hands
         self.took = 0.0  # when we last picked something up
         self.stuck = 0
         self.recent: deque[Try] = deque(maxlen=8)
@@ -245,6 +247,7 @@ class Learner:
         self._mapped = 0
         self._labelled = False
         self._broke_off = False
+        self._lay: list[tuple[float, float]] = []  # where planks were lying at the last look
         self._ring_began = self._ring_until = -math.inf
         self._ring_at = (0.0, 0.0)
         self._shift = (0, 0)  # how far the ship is from its usual place on screen
@@ -788,16 +791,37 @@ class Learner:
         seen = fools_eyes.on_deck(rgb, self._shift)
         return [Thing(kind, x, y) for kind, spots in seen.items() for x, y in spots]
 
-    def _see_hands(self, sailor: Sailor) -> None:
-        """A plank that hangs at a sailor's chest is being carried."""
+    def _planks(self) -> list[tuple[float, float]]:
+        return [(t.x, t.y) for t in self._quick(self.feed.grab().rgb) if t.kind == "plank"]
+
+    @staticmethod
+    def _beside(sailor: Sailor, spot: tuple[float, float]) -> bool:
         x, y = sailor.at
-        for t in self._quick(self.feed.grab().rgb):
-            if t.kind == "plank" and abs(t.x - x) * 640 < 18 and 13 < (y - t.y) * 360 < 46:
-                if sailor.held != "plank":
-                    sailor.held, sailor.took = "plank", self.clock()
-                return
-        if sailor.held == "plank" and self.clock() > sailor.took + 1.5:
+        return abs(spot[0] - x) * 640 < 34 and -30 < (spot[1] - y) * 360 < 16
+
+    def _see_hands(self, sailor: Sailor) -> None:
+        """A plank beside a sailor is being carried if none was lying at that place before."""
+        planks, now = self._planks(), self.clock()
+        near = [p for p in planks if self._beside(sailor, p)]
+        lying = [p for p in near if any(math.dist(p, old) < 0.02 for old in self._lay)]
+        if near and not lying and sailor.held != "plank":
+            sailor.held, sailor.took = "plank", now
+        elif sailor.held != "empty" and now > sailor.took + (1.5 if sailor.held == "plank" else 8):
+            if not near:
+                sailor.held = "empty"
+        self._lay = [p for p in planks if p not in near or p in lying]
+
+    def _after_use(self, sailor: Sailor, idea: Try, before: list[tuple[float, float]]) -> None:
+        """Did what we did put something in our hands, or take it out of them?"""
+        planks = self._planks()
+        if idea.command == "pick_up":
+            was = [p for p in before if self._beside(sailor, p)]
+            if any(all(math.dist(p, new) > 0.012 for new in planks) for p in was):
+                sailor.held, sailor.took, sailor.fetched = "plank", self.clock(), idea.key
+        elif sailor.held != "empty" and idea.result.startswith("changed"):
             sailor.held = "empty"
+        if sailor.held == "empty":
+            self._lay = planks
 
     def on_deck(self) -> bool:
         """On the ship. Holds until the view moves away, whatever may hide the deck."""
@@ -937,6 +961,7 @@ class Learner:
             exact = idea.command != "attack" and idea.thing in EXACT and sailor.held == "empty"
             exact = exact or (idea.command == "interact" and idea.thing == "hole")
             where, r = (idea.at, 11) if exact else (here, None)
+            lay = self._planks() if self._labelled else []
             quiet, before = self.window(where, r=r), self.window(where, r=r)
             hands = self.window(sailor.at) if exact and sailor.held != "empty" else None
             aim = None
@@ -958,11 +983,14 @@ class Learner:
             if not good:
                 self.lessons.learn(idea.key, bad=1)
             idea.result = f"changed {change} pixels" if good else "nothing happened"
+            idea.fetched = sailor.fetched if sailor.held != "empty" else ""
             if good and idea.thing == "hole" and dark(before) > 0.15 and dark(after) < 0.07:
                 self.tries.append(idea)
                 self.moved_on("the hole is mended", newest=1)
                 self.tries.pop()
-            if hands and not good:  # it may have been put down next to the thing instead
+            if self._labelled:
+                self._after_use(sailor, idea, lay)
+            elif hands and not good:  # it may have been put down next to the thing instead
                 if settled_change(hands, self.window(sailor.at)) > 3 * CHANGED:
                     sailor.held = "empty"
             elif good:
@@ -1201,9 +1229,16 @@ class Learner:
         """The game moved on. The latest tries that did something get the credit, newest most."""
         self.progress += 1
         self.log(f"   PROGRESS: {why}")
-        did = [
-            t for t in self.tries if t.result.startswith("changed") and self.clock() - t.t < 25
-        ]  # fmt: skip
+        did = [t for t in self.tries if t.result.startswith("changed")]
+        did = [t for t in did if self.clock() - t.t < (8 if self._labelled else 25)]
+        if self._labelled:  # there it's clear what did it, and what was brought for it
+            for idea in did[-1:]:
+                self.lessons.learn(idea.key, good=4)
+                self.log(f"   credit 4: {idea.key}")
+                if idea.fetched:
+                    self.lessons.learn(idea.fetched, good=3)
+                    self.log(f"   credit 3: {idea.fetched}")
+            return
         for idea, good in zip(reversed(did), (4, 2, 1)[:newest], strict=False):
             self.lessons.learn(idea.key, good=good)
             self.log(f"   credit {good}: {idea.key}")
