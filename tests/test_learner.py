@@ -1,5 +1,6 @@
 """The self-playing loop, on a tiny pretend deck instead of the game."""
 
+import copy
 import json
 import math
 import random
@@ -570,3 +571,18 @@ def test_a_badly_damaged_ship_is_no_menu():
     assert screen(rgb) == "game"
     rgb[20:26, 20:30] = 90
     assert screen(rgb) == "unknown"
+
+
+def test_a_plank_belongs_to_the_nearer_sailor(tmp_path):
+    learner = make(tmp_path, Deck())
+    learner._labelled = learner._aboard = True
+    learner.sailors.append(copy.copy(learner.sailors[0]))
+    near, far = learner.sailors
+    far.name = "other"
+    near.tracker, far.tracker = MoveTracker(0.5, 0.4), MoveTracker(0.54, 0.4)
+    learner._loose = lambda: [Thing("plank", 0.5, 0.45)]
+    learner._see_hands(far)
+    assert far.held == "empty"
+    learner._lay = []
+    learner._see_hands(near)
+    assert near.held == "plank"

@@ -208,6 +208,7 @@ class Sailor:
         self.since = 0.0  # when we came to that place
         self.look_again = 0.0  # when to try finding ourselves again
         self.walking = False
+        self.sure = False  # the game itself told us what we hold
         self.glimpse: tuple[float, float] | None = None  # where plain code last saw us on deck
 
     @property
@@ -789,9 +790,11 @@ class Learner:
             if t.kind == "marker" and not self.wanted()
         ]  # fmt: skip
         out = []
+        if self._labelled:  # plain code sees the crab, and what the model takes for one isn't
+            things = [t for t in things if t.kind != "enemy"]
         for t in things:
             # Swinging at the deck looks like a result, because the sailor itself moves.
-            if self._labelled and t.kind != "enemy":
+            if self._labelled:
                 if not self._aboard_too(t):
                     continue
                 key = f"{'docked, ' * self._docked}{sailor.held}: use {t.kind}"
@@ -824,7 +827,7 @@ class Learner:
     def _aboard_too(self, thing: Thing) -> bool:
         """Is it on our deck? The model also sees things on the shore and in the water."""
         x, y = thing.x * 640 - self._shift[0], thing.y * 360 - self._shift[1]
-        return 165 <= x <= 480 and 105 <= y <= 222
+        return 155 <= x <= 480 and 105 <= y <= 222
 
     def _read_label(self, sailor: Sailor, idea: Try) -> bool:
         """The game says beside us which button does something here. False if it says nothing."""
@@ -879,18 +882,25 @@ class Learner:
         x, y = sailor.at
         return abs(spot[0] - x) * 640 < 34 and -30 < (spot[1] - y) * 360 < 16
 
+    def _nearest(self, sailor: Sailor, thing: Thing) -> bool:
+        """Is nobody else nearer to it? Two sailors often stand side by side."""
+        far = {s.name: math.dist(s.at, thing[1:]) for s in self.sailors if s.at}
+        return min(far, key=far.get) == sailor.name
+
     def _see_hands(self, sailor: Sailor) -> None:
         """A thing beside a sailor is being carried if none was lying at that place before."""
         loose, now = self._loose(), self.clock()
-        near = [t for t in loose if self._beside(sailor, t[1:])]
+        near = [t for t in loose if self._beside(sailor, t[1:]) and self._nearest(sailor, t)]
 
         def lay(t: Thing) -> bool:
             return any(old.kind == t.kind and math.dist(old[1:], t[1:]) < 0.02 for old in self._lay)
 
         carried = [t for t in near if not lay(t)]
         if carried and sailor.held != carried[0].kind:
-            sailor.held, sailor.took = carried[0].kind, now
-        elif sailor.held != "empty" and now > sailor.took + (1.5 if sailor.held in FETCHED else 25):
+            sailor.held, sailor.took, sailor.sure = carried[0].kind, now, False
+        elif sailor.held != "empty" and now > sailor.took + (
+            1.5 if sailor.held in FETCHED and not sailor.sure else 25
+        ):
             if not near:
                 sailor.held = "empty"
         self._lay = [t for t in loose if t not in carried]
@@ -899,7 +909,15 @@ class Learner:
         """Did what we did put something in our hands, or take it out of them?"""
         loose = self._loose()
         changed = idea.result.startswith("changed")
-        if idea.command == "pick_up":
+        if idea.command == "pick_up" and idea.thing in FETCHED:
+            # The game stops offering it once we have it.
+            if not self._label(sailor, "pick_up"):
+                sailor.held, sailor.took, sailor.fetched = idea.thing, self.clock(), idea.key
+                sailor.sure = True
+                for mate in self.sailors:
+                    if mate is not sailor and mate.held == idea.thing:
+                        mate.held = "empty"
+        elif idea.command == "pick_up":
             gone = [
                 t for t in before
                 if self._beside(sailor, t[1:])
