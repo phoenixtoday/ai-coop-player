@@ -64,6 +64,11 @@ Works, tested on Linux only (Python 3.13):
   remembers the light when the deck is too crowded to recognize. The enemies there: big spiders with
   a water lily on their back (`spiders`), which shoot and climb aboard, and brown frogs (`frogs`).
   Others, such as flying beasts, a red-capped one and a totem with a beam, have no eyes yet.
+- `plain` once took the ground in town for a deck and remembered its color, so the AI spent half an
+  hour "aboard" in the cook's shop. Now the deck may not be bluer than it is red, and the light is
+  forgotten after each voyage. If waters with blue light come up, that rule needs another look.
+- The cook's shop hides sailors behind its price cards. `leave_shop` tries the ways out and learns
+  which works. The steps below worked the first time they were tried.
 - Roles there: Todd shoots, Hink reloads, swats frogs and mends. "0 hits" in the log means little,
   because `struck` knows only how the crab flashes; damage numbers did show on film.
 - Sea map: a neighbor is chosen already. A press by Todd alone often did nothing until Hink held A.
