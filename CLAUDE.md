@@ -57,10 +57,21 @@ Works, tested on Linux only (Python 3.13):
   load the cannon, shoot, harpoon the tendril. One finish is not a rate. After it the game saves
   and puts both in the harbor town, where a cook sells ship upgrades for tendrils. In its first try
   there the AI found the ship in 78 s, set sail to the Forgotten Waters and opened the sea map.
-- **The sea map is new and unsolved.** Hexagons to sail to; the bottom of the screen says Space is
-  "Choose destination" and Q is "Back". The wheel's label at sea is "Set Course". In these green
-  waters the deck looks green too, and the sailors often "couldn't get there", so check the color
-  eyes there before anything else.
+- **It keeps playing by itself now:** town, ship, sea map, battle, and after a loss back to town.
+  It has not won a battle in the Forgotten Waters yet. The first was lost within half a minute of
+  meeting the enemy, a later one after about a minute.
+- Those waters tint everything green. `fools_eyes.plain` undoes that, going by the deck, and
+  remembers the light when the deck is too crowded to recognize. The enemies there: big spiders with
+  a water lily on their back (`spiders`), which shoot and climb aboard, and brown frogs (`frogs`).
+  Others, such as flying beasts, a red-capped one and a totem with a beam, have no eyes yet.
+- Roles there: Todd shoots, Hink reloads, swats frogs and mends. "0 hits" in the log means little,
+  because `struck` knows only how the crab flashes; damage numbers did show on film.
+- Sea map: a neighbor is chosen already. A press by Todd alone often did nothing until Hink held A.
+- The game can stop to teach something ("Roll"). `_wake` goes through the buttons. Once the lesson
+  came while Todd was knocked over, and no button helped, so the AI gives up such a voyage as a last
+  resort. It never answers Yes to a question it didn't bring up itself.
+- The pause menu shows the controller's buttons. Rolling is on a shoulder button, not yet seen to
+  work for Hink.
 - How the crab fight goes: three rounds of hitting it on deck, then it stands off the ship and
   throws glowing balls. The ball lands 3.6 to 3.9 s after its ring shows. A swing held for a second
   and let go **before it lands** sends it back; three hits end the fight. Over all runs up to then,
@@ -73,7 +84,7 @@ Works, tested on Linux only (Python 3.13):
 - What's logged isn't always what happened. Checks have been fooled by splashes, by the glow of a
   damaged hull and by our own crosshair. Look at the `film` folder of a run before believing a
   result. Only the last few films are kept.
-- A lost ship starts the tutorial over.
+- A ship lost in the tutorial starts it over. Later it only leads back to town.
 - `games/fools_eyes.py` sees the sailors, crab, holes, planks, ring and ball by color, in
   milliseconds. The model takes about 6 s a look on deck, too slow for a fight.
 - What's logged isn't always what happened: "HIT THE CRAB" misses some real hits, and earlier checks
@@ -100,8 +111,9 @@ camera, but haven't proved it. If the real stream does it too, look at `camera.p
 3. `coop-player press --game ship_of_fools`, as a controller, then as a keyboard. The game has a
    known fault where it ignores a second controller.
 4. Fill in the controls and the deck layout (docs/SHIP_OF_FOOLS.md).
-5. The sea map: recognize the screen, pick a hexagon, sail there. Then an ordinary battle. Also
-   several fresh games, to see how often it gets through the tutorial.
+5. Win a battle in the Forgotten Waters: see shots hit there, mend holes during the fight, dodge,
+   and let Hink man the second cannon. Then choose on the map with a purpose. Also several fresh
+   games, to see how often it gets through the tutorial.
 6. Record 300 or more screenshots, label them, train a small detector (RF-DETR Nano, Apache-2.0)
    and add it as another kind of eyes. The model then only gives commands.
 
