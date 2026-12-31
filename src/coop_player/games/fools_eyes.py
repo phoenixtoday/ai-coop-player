@@ -27,6 +27,10 @@ def crab_anywhere(rgb: np.ndarray) -> tuple[float, float] | None:
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     # Wood has less blue than green in it.
     red = (r > 60) & (r < 170) & (r - g > 14) & (r - b > 1) & (b >= g - 3) & (g < 118)
+    hull = (slice(200 - top, 242 - top), slice(215 - left, 480 - left))
+    glow = (r[hull] > 170) & (g[hull] < 110) & (r[hull] - g[hull] > 90) & (r[hull] - b[hull] > 40)
+    if glow.sum() > 100:  # a damaged ship has glowing marks on its side
+        red[hull] = False
     body = red & (_share(red, 17, 21) > 0.42)
     ys, xs = np.nonzero(body)
     if len(ys) < 45:

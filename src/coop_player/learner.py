@@ -1400,13 +1400,42 @@ class Learner:
         # One that points the right way, if there is one.
         return (min(guns, key=lambda g: (g[1] < 0.49) != (at[1] < 0.49)), at) if guns else None
 
+    def _gun_at(self, spot: tuple[float, float]) -> bool:
+        """Is there a cannon on this stand? Asks a few pictures, as things pass in front of it."""
+        votes = 0
+        for _ in range(5):
+            guns = fools_eyes.stands(self.feed.grab().rgb, self._shift)["cannon"]
+            votes += any(math.dist(gun, spot) < 0.03 for gun in guns)
+            self.sleep(0.06)
+        return votes >= 3
+
+    def _do_there(self, sailor: Sailor, spot, command: str, done) -> bool:
+        """Press a button at a stand until it has worked. What the game offers may be for a thing
+        beside it, so look at the result, and come closer if it didn't work."""
+        for close in (self.CLOSE, self.CLOSE * 0.6, self.CLOSE * 0.4):
+            if not self.walk(sailor, spot, close) and self._broke_off:
+                return False
+            if sailor.tracker is None or self.stop():
+                return False
+            if self._label(sailor, command):
+                self.press(sailor, command)
+                self.sleep(0.35)
+                if command == "pick_up":  # what we carry would still cover the stand
+                    self.hold(sailor, Action((0.0, 1.0 if spot[1] < 0.49 else -1.0)), 0.2)
+                    sailor.output.release_all()
+                    self._know(self.feed.grab().rgb)
+                if done():
+                    return True
+                if command == "pick_up":  # then it was something else
+                    self.press(sailor, "drop")
+        return False
+
     def place_cannon(self, sailor: Sailor, near: tuple[float, float]):
         """Put down the cannon we carry, on the enemy's side of the ship. Returns where."""
         free = fools_eyes.stands(self.feed.grab().rgb, self._shift)["stand"]
         side = [s for s in free if (s[1] < 0.49) == (near[1] < 0.49)]
         for spot in sorted(side, key=lambda s: abs(s[0] - near[0])) or free:
-            if self.walk(sailor, spot, self.CLOSE) and self._label(sailor, "interact"):
-                self.press(sailor, "interact")
+            if self._do_there(sailor, spot, "interact", lambda spot=spot: self._gun_at(spot)):
                 sailor.held = "empty"
                 self.log(f"CANNON: {sailor.name} put it at {spot[0]:.2f}, {spot[1]:.2f}")
                 return spot
@@ -1419,23 +1448,23 @@ class Learner:
         if sailor.held != "empty":
             self.press(sailor, "drop")
             sailor.held = "empty"
-        if not self.walk(sailor, gun, self.CLOSE):
-            return
         if (gun[1] < 0.49) != (at[1] < 0.49):
-            if not self._label(sailor, "pick_up"):
+            if not self._do_there(sailor, gun, "pick_up", lambda: not self._gun_at(gun)):
+                self.log(f"CANNON: {sailor.name} couldn't lift it")
                 return
-            self.press(sailor, "pick_up")
             sailor.held, sailor.took = "cannon", self.clock()
             self.log(f"CANNON: {sailor.name} carries it to the other side")
-            self.sleep(0.3)
             # Whoever put it there now hides it from view, so go by where it was put.
             gun = self.place_cannon(sailor, at)
             if gun is None or (gun[1] < 0.49) != (at[1] < 0.49):
                 return
-            self.sleep(0.3)
-        if not self._label(sailor, "interact"):
+
+        def manned() -> bool:  # then the game no longer offers to use it
+            return not self._label(sailor, "interact")
+
+        if not self._do_there(sailor, gun, "interact", manned):
+            self.log(f"CANNON: {sailor.name} couldn't take it")
             return
-        self.press(sailor, "interact")
         start = seen = self.clock()
         shots = fools_eyes.charge(self.feed.grab().rgb, gun, self._shift)
         hits, before, hit_at, warned = 0, None, 0.0, None
