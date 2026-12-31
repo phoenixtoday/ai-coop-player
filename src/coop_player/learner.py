@@ -69,7 +69,8 @@ ASHORE = (
 ON_DECK = tuple(k for k in LOOK_FOR if k not in LANDMARKS)
 EXACT = {"plank", "ammo", "hole"}
 CARRIED = {"plank", "ammo", "cannon", "generator"}
-SEEN_BY_CODE = ("hole", "plank", "generator", "shells")
+SEEN_BY_CODE = ("hole", "plank", "generator", "shells", "stand", "cannon", "ammo")
+USED = ("shells", "cannon", "stand", "plate", "hole")  # never to be picked up from their place
 FETCHED = ("plank", "generator")  # what code can tell to be in someone's hands
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
@@ -802,6 +803,8 @@ class Learner:
             if idea.thing in FETCHED and sailor.held == "empty":
                 # Someone to talk to may stand beside it, with a label as well.
                 found = [f for f in found if f.command == "pick_up"]
+            elif idea.thing in USED:
+                found = [f for f in found if f.command == "interact"]
             if found:
                 idea.command = found[0].command
                 if idea.command == "pick_up":
@@ -829,6 +832,8 @@ class Learner:
         if self._docked:
             return []
         seen = fools_eyes.on_deck(rgb, self._shift)
+        if seen["generator"] or seen["shells"]:  # only now is there anything to shoot with
+            seen |= fools_eyes.stands(rgb, self._shift)
         return [Thing(kind, x, y) for kind, spots in seen.items() for x, y in spots]
 
     def _loose(self) -> list[Thing]:
@@ -851,7 +856,7 @@ class Learner:
         carried = [t for t in near if not lay(t)]
         if carried and sailor.held != carried[0].kind:
             sailor.held, sailor.took = carried[0].kind, now
-        elif sailor.held != "empty" and now > sailor.took + (1.5 if sailor.held in FETCHED else 8):
+        elif sailor.held != "empty" and now > sailor.took + (1.5 if sailor.held in FETCHED else 25):
             if not near:
                 sailor.held = "empty"
         self._lay = [t for t in loose if t not in carried]
@@ -912,6 +917,13 @@ class Learner:
         wanted = self.wanted()
         holes = any(t.kind == "hole" for t in self.seen())
         carried = any(s.held == "plank" for s in self.sailors)
+        armed = any(t.kind == "cannon" for t in self.seen())
+        # What the thing in our hands is for. A stand says "Place" only to someone with a cannon,
+        # so with none in place, trying one tells who has it.
+        fits = {("generator", "plate"): 6, ("empty", "generator"): 4, ("ammo", "cannon"): 6}
+        fits |= (
+            {("empty", "shells"): 3} if armed else {("empty", "stand"): 5, ("cannon", "stand"): 6}
+        )
 
         def score(idea: Try) -> float:
             again = sum(
@@ -932,10 +944,8 @@ class Learner:
                 if idea.thing == "plank" and sailor.held == "empty" and not carried:
                     return self.lessons.guess(idea.key) * 0.7**again * 0.5**walls * 4
             if self._labelled and fetch:  # what doesn't stand on a pedestal gets lost
-                if idea.thing == "plate" and sailor.held == "generator":
-                    return self.lessons.guess(idea.key) * 0.6**again * 0.5**walls * 6
-                if idea.thing == "generator" and sailor.held == "empty":
-                    return self.lessons.guess(idea.key) * 0.6**again * 0.5**walls * 4
+                if better := fits.get((sailor.held, idea.thing)):
+                    return self.lessons.guess(idea.key) * 0.6**again * 0.5**walls * better
             push = (3.0 if sailor.held != "empty" else 1.5) if goal else 2.0 if bring else 1.0
             return self.lessons.guess(idea.key) * 0.5**again * 0.3**walls * push
 

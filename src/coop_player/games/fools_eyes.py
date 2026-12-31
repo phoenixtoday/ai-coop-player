@@ -171,6 +171,20 @@ def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]
     return out
 
 
+def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
+    """The four places for a cannon: which have one, and which are empty. A cannon is dark."""
+    out = {"cannon": [], "stand": []}
+    for x, y in STANDS:
+        a, b = x + shift[0], y + shift[1]
+        p = rgb[max(0, b - 8) : max(0, b + 14), max(0, a - 9) : max(0, a + 10)]
+        if p.shape[0] < 20 or p.shape[1] < 15:
+            continue
+        kind = "cannon" if float((p.max(-1) < 112).mean()) > 0.38 else "stand"
+        foot = b + 9 if y < 177 else b - 11  # where to stand to use it
+        out[kind].append((a / 640, foot / 360))
+    return out
+
+
 def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
     """Is the red pier behind the ship?"""
     left, top = 296 + shift[0], max(0, 100 + shift[1])

@@ -9,7 +9,7 @@ from coop_player.capture import Frame
 from coop_player.controls import Action
 from coop_player.explore import MoveTracker
 from coop_player.games.base import Thing
-from coop_player.games.fools_eyes import crab, landing, on_deck, sailors
+from coop_player.games.fools_eyes import crab, landing, on_deck, sailors, stands
 from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
@@ -436,3 +436,27 @@ def test_knows_the_generator_and_whether_it_stands_on_a_pedestal():
     deck[144:153, 185:197] = (203, 188, 184)
     deck[158:167, 309:321] = (90, 160, 145)
     assert on_deck(deck)["shells"] and not on_deck(deck)["generator"]
+
+
+def test_knows_which_stand_has_a_cannon():
+    deck = np.full((360, 640, 3), (150, 165, 200), np.uint8)
+    assert len(stands(deck)["stand"]) == 4 and not stands(deck)["cannon"]
+    deck[205:225, 343:360] = (60, 75, 100)
+    ((x, y),) = stands(deck)["cannon"]
+    assert abs(x * 640 - 351) < 2 and abs(y * 360 - 200) < 2 and len(stands(deck)["stand"]) == 3
+
+
+def test_takes_from_the_generator_rather_than_lifting_it(tmp_path):
+    class Both(Deck):
+        def grab(self, wait=None):
+            frame = super().grab()
+            label(frame.rgb, int(self.x) + 22, int(self.y), "right")
+            label(frame.rgb, int(self.x) - 18, int(self.y), "left")
+            return frame
+
+    learner = make(tmp_path, Both())
+    me = learner.sailors[0]
+    me.tracker = MoveTracker(200 / 640, 170 / 360 - me.FEET + 0.05)
+    for thing, command in (("shells", "interact"), ("generator", "pick_up")):
+        idea = Try("use", thing, me.at, "k")
+        assert learner._read_label(me, idea) and idea.command == command
