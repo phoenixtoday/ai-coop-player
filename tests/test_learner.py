@@ -13,7 +13,16 @@ from coop_player.controls import Action
 from coop_player.explore import MoveTracker
 from coop_player.games import fools_eyes
 from coop_player.games.base import Thing
-from coop_player.games.fools_eyes import crab, landing, loaded, on_deck, sailors, stands
+from coop_player.games.fools_eyes import (
+    crab,
+    landing,
+    loaded,
+    on_deck,
+    plain,
+    sailors,
+    ship_shift,
+    stands,
+)
 from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
@@ -678,3 +687,29 @@ class Harpooned(Deck):
         self.cross = action.point or self.cross
         if self.works and {"roll", "fire"} <= action.buttons:
             self.there = False
+
+
+def test_undoes_the_light_of_strange_waters():
+    sea = np.full((360, 640, 3), (60, 60, 20), np.uint8)
+    sea[130:205, 195:440] = (149, 169, 100)  # the deck, which is pale gray in plain light
+    assert ship_shift(sea) is None, "without the round plates it could be anything"
+    sea = sea.copy()  # a picture is only looked at once
+    for x, y in ((248, 177), (315, 177), (384, 177)):
+        sea[y - 7 : y + 8, x - 11 : x + 12] = (93, 110, 67)
+    picture, strange = plain(sea)
+    assert strange and np.abs(picture[160, 262].astype(int) - (190, 181, 182)).max() < 4
+    assert ship_shift(sea) == (0, 0)
+    assert sailors(sea) == {}, "the deck is green here, but it isn't the fish"
+    sea = sea.copy()
+    sea[140:156, 295:313] = (127, 198, 95)
+    assert abs(sailors(sea)["green"][0] * 640 - 304) < 5
+    assert on_deck(sea)["plank"] == on_deck(sea)["hole"] == []
+
+
+def test_knows_the_sea_map():
+    rgb = np.zeros((360, 640, 3), np.uint8)
+    rgb[60:300, 80:560] = (222, 208, 190)
+    rgb[20:30, 20:32] = rgb[20:60, 600:620] = 255
+    assert screen(rgb) == "game"
+    rgb[327:341, 19:33], rgb[327:341, 527:541] = (221, 70, 125), (110, 235, 203)
+    assert screen(rgb) == "map"

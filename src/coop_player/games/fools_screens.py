@@ -35,6 +35,14 @@ def _teal(part: np.ndarray) -> int:
     return int(((p[..., 0] < 90) & (p[..., 1] > 180) & (p[..., 2] > 150)).sum())
 
 
+def sea_map(rgb: np.ndarray) -> bool:
+    """The map where the next destination is chosen, with a pink and a teal button below."""
+    p, q = rgb[326:343, 18:34].astype(int), rgb[326:343, 526:542].astype(int)
+    pink = (p[..., 0] > 190) & (p[..., 1] < 110) & (p[..., 2] > 80)
+    teal = (q[..., 1] > 180) & (q[..., 1] - q[..., 0] > 60) & (q[..., 2] > 150)
+    return bool(pink.sum() > 70 and teal.sum() > 70 and rgb[320:350, 200:440].max() < 90)
+
+
 def menu_row(rgb: np.ndarray) -> str | None:
     """The main menu's chosen line. Its frame fades in and out, so ask about several pictures."""
     ends = {
@@ -48,9 +56,11 @@ def menu_row(rgb: np.ndarray) -> str | None:
 
 
 def screen(rgb: np.ndarray) -> str:
-    """game, talk, main, play, options, join, summary or unknown."""
+    """game, talk, map, main, play, options, join, summary or unknown."""
     if rgb.shape[:2] != SIZE:
         return "unknown"
+    if sea_map(rgb):
+        return "map"
     if talking(rgb):
         return "talk"
     # The marks after the ship disappear with damage, so go by the ship itself and the purse.
@@ -107,6 +117,10 @@ class WayIn:
             elif local > 5:
                 self.log("choosing a local game")
                 self._tap("green", press("interact"))
+        elif where == "map":  # a neighbor of where we are is chosen already
+            self.log("choosing where to sail")
+            self._tap("green", press("interact"))
+            self.sleep(1.0)
         elif where == "summary":  # Continue. Escape would leave for the menu
             self._tap("green", press("interact"))
             self._tap("blue", press("start"))

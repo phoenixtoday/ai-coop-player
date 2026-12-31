@@ -47,6 +47,7 @@ def crab_anywhere(rgb: np.ndarray) -> tuple[float, float] | None:
 
 def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple[float, float]]:
     """The heads of the two sailors on the ship: the green fish and the pale blue one."""
+    rgb, strange = plain(rgb)
     left, top = max(0, 136 + shift[0]), max(0, 78 + shift[1])
     p = rgb[top : 238 + shift[1], left : 510 + shift[0]].astype(np.int16)
     if p.shape[0] < 60 or p.shape[1] < 100:
@@ -63,13 +64,22 @@ def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple
     face = (r > 195) & (r < 238) & (g > 236) & (b > 228) & (g > r + 14)
     redder, bluer = g - r, b - g  # the water is much less red than hair
     hair = (redder > 20) & (redder < 48) & (bluer > 10) & (bluer < 34) & (g > 125) & (b < 225)
+    if strange:  # undoing the light isn't exact, so be less strict
+        fish = ((g > r + 18) & (g > b + 10) & (g > 125) & (r > 95)) | (
+            (r > g + 14) & (b > g + 20) & (r > 85) & (r < 215)
+        )
+        hair = (g > r + 18) & (b > g - 8) & (g > 135) & (r > 75) & (b > r + 20)
+        fish[196 - top :] = False  # what grows on the hull
     for x, y in STANDS:  # their tops have the color of hair
         blank(hair, x - 12, y - 22, x + 13, y + 14)
     fish[_glow(rgb)[top : top + p.shape[0], left : left + p.shape[1]]] = False
     for mask in (fish, face, hair):
         blank(mask, 166, 96, 200, 128)  # Clarity glows
     out = {}
-    for name, mask, high, least in (("green", fish, 9, 0.5), ("blue", face | hair, 15, 0.42)):
+    for name, mask, high, least in (
+        ("green", fish, 9, 0.5),
+        ("blue", face | hair, 15, 0.34 if strange else 0.42),
+    ):
         share = _share(mask, high, 11)
         y, x = np.unravel_index(int(share.argmax()), share.shape)
         if share[y, x] > least:
@@ -90,6 +100,49 @@ DECK = ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))
 WATER = ((250, 262), (390, 262), (150, 85), (560, 160), (420, 100))  # around the ship
 SLACK = (56, 40)  # how far from its place in a battle the ship may be, such as at the dock
 WIDE = (120, 100)  # the same, if we know we're aboard but someone is still on the pier
+
+
+DECK_COLOR = np.array((190.0, 181.0, 182.0))  # in plain light
+_last_light: tuple = (None, None)
+
+
+def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
+    """What to multiply the colors by to get plain light, on a ship at its usual place in waters
+    that tint everything. None in plain light, or if this isn't the ship. Goes by the layout: an
+    even deck, with darker round plates on it and something else around the ship."""
+    if rgb.shape[:2] != SIZE:
+        return None
+
+    def at(spots) -> np.ndarray:
+        cuts = [rgb[y - 4 : y + 5, x - 4 : x + 5].reshape(-1, 3) for x, y in spots]
+        return np.median(np.stack(cuts), axis=1)
+
+    deck = at(DECK)
+    color = np.median(deck, axis=0)
+    if color.max() < 90 or (np.abs(deck - color).max(1) < 24).sum() < 4:
+        return None
+    darker = (at(PEDESTALS).max(1) < color.max() - 30).sum()
+    apart = (np.abs(at(WATER) - color).max(1) > 35).sum()
+    gain = DECK_COLOR / np.maximum(color, 1)
+    if darker < 2 or apart < 4 or np.ptp(gain) < 0.25:
+        return None
+    return gain
+
+
+def plain(rgb: np.ndarray) -> tuple[np.ndarray, bool]:
+    """The picture as it would be in plain light, and whether that took a change."""
+    global _last_light
+    known, answer = _last_light
+    if known is rgb:
+        return answer
+    gain = _strange_light(rgb)
+    if gain is None:
+        answer = rgb, False
+    else:
+        table = np.clip(np.arange(256)[:, None] * gain, 0, 255).astype(np.uint8)
+        answer = np.stack([table[rgb[..., c], c] for c in range(3)], axis=-1), True
+    _last_light = rgb, answer
+    return answer
 
 
 def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, int] | None:
@@ -121,7 +174,7 @@ def ship_shift(rgb: np.ndarray, slack: tuple[int, int] = SLACK) -> tuple[int, in
     water = (b > r + 30) & (b > 90)
     ys, xs = np.nonzero((stands >= 3) & (deck >= 4) & (count(water, WATER) >= 3))
     if not len(ys):
-        return None
+        return (0, 0) if plain(rgb)[1] else None
     dx, dy = (xs - wide) * 4, (ys - high) * 4
     n = np.lexsort((abs(dx) + abs(dy), -(stands + deck)[ys, xs]))[0]
     return int(dx[n]), int(dy[n])
@@ -157,6 +210,7 @@ def _spots(share: np.ndarray, least: float, apart: int, most: int = 4) -> list[t
 def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
     """Holes, planks and the seashell generator on the deck, as shares of the picture. Quicker than
     the model, and it doesn't make things up."""
+    rgb, strange = plain(rgb)
     left, top, right, bottom = 160 + shift[0], 128 + shift[1], 470 + shift[0], 206 + shift[1]
     left, top = max(0, left), max(0, top)
     p = rgb[top:bottom, left:right].astype(np.int16)
@@ -165,15 +219,22 @@ def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     dark = (r < 100) & (g < 95) & (b < 105) & (abs(r - b) < 25)
     wood = (r > 95) & (r < 188) & (r - g >= 13) & (r - g < 50) & (r - b >= 14) & (g - b < 30)
+    if strange:  # shaded parts of the deck come out brownish
+        wood &= (r - b >= 40) & (r - g >= 18)
     pier = _share(wood, 25, 25) > 0.55  # boards all over, rather than one plank
     out = {}
     for kind, spots in (
         ("hole", _spots(_share(dark, 11, 13), 0.86, 14)),
         ("plank", _spots(np.where(pier, 0, _share(wood, 7, 9)), 0.68, 14)),
     ):
-        out[kind] = [((x + left) / 640, (y + top) / 360) for x, y in spots]
+        spots = [(x + left, y + top) for x, y in spots]
+        if strange:  # and the plates dark gray
+            spots = [
+                at for at in spots if all(np.hypot(at[0] - a, at[1] - b) > 15 for a, b in PEDESTALS)
+            ]
+        out[kind] = [(x / 640, y / 360) for x, y in spots]
     # The seashell generator: something to carry until it stands on a pedestal, then to take from.
-    teal = (g - r > 26) & (g - b > 1) & (g > 65) & (g < 195) & (r < 125)
+    teal = (g - r > 26) & (g - b > (-14 if strange else 1)) & (g > 65) & (g < 195) & (r < 125)
     teal[: max(0, 143 + shift[1] - top), : max(0, 232 + shift[0] - left)] = False  # her dress
     out["generator"], out["shells"] = [], []
     for x, y in _spots(_share(teal, 7, 9), 0.55, 14, most=2):
@@ -187,6 +248,7 @@ def on_deck(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]
 
 def stands(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, list]:
     """The four places for a cannon: which have one, and which are empty. A cannon is dark."""
+    rgb, _ = plain(rgb)
     out = {"cannon": [], "stand": []}
     for x, y in STANDS:
         a, b = x + shift[0], y + shift[1]
