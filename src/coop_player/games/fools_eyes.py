@@ -84,6 +84,7 @@ def health(rgb: np.ndarray) -> int:
 
 PEDESTALS = ((248, 177), (315, 177), (384, 177))  # the round ones along the middle
 STANDS = ((281, 143), (351, 143), (281, 211), (351, 211))
+HARPOONS = (191, 160)  # the foot of their bucket
 WHEEL = (466, 160)
 DECK = ((262, 160), (215, 175), (425, 165), (350, 185), (280, 190))
 WATER = ((250, 262), (390, 262), (150, 85), (560, 160), (420, 100))  # around the ship

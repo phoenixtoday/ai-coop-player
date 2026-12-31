@@ -11,6 +11,7 @@ import numpy as np
 from coop_player.capture import Frame
 from coop_player.controls import Action
 from coop_player.explore import MoveTracker
+from coop_player.games import fools_eyes
 from coop_player.games.base import Thing
 from coop_player.games.fools_eyes import crab, landing, loaded, on_deck, sailors, stands
 from coop_player.games.fools_labels import labels
@@ -626,11 +627,11 @@ def test_the_glow_of_a_damaged_ship_is_nobody():
     assert abs(x * 640 - 361) < 8 and abs(y * 360 - 120) < 8
 
 
-def test_harpoons_only_what_two_looks_agree_on(tmp_path):
+def test_harpoons_only_what_two_looks_agree_on(tmp_path, monkeypatch):
     learner = make(tmp_path, Deck())
     sea = np.full((360, 640, 3), (120, 180, 193), np.uint8)
     sea[95:105, 505:515] = (200, 250, 235)
-    box, prey = Thing("harpoons", 0.3, 0.44), Thing("tendril", 510 / 640, 100 / 360)
+    prey = Thing("tendril", 510 / 640, 100 / 360)
 
     learner.spotter = SimpleNamespace(looks=0, frame=None, things=[])
 
@@ -639,8 +640,41 @@ def test_harpoons_only_what_two_looks_agree_on(tmp_path):
         learner.spotter.looks += 1
         return learner._catch()
 
-    assert look(box, prey) is None, "one look isn't enough"
-    assert look(box, prey) == (box[1:], prey[1:])
-    assert look(Thing("harpoons", 0.06, 0.12), prey) is None, "that's a rock"
-    assert look(box, Thing("tendril", 0.4, 0.3)) is None, "nothing glitters there"
-    assert look(box, prey) is None
+    assert look(prey) is None, "one look isn't enough"
+    assert look(prey) == prey[1:]
+    assert look(Thing("tendril", 0.4, 0.3)) is None, "nothing glitters there"
+    assert look(prey) is None
+
+    monkeypatch.setattr(fools_eyes, "stands", lambda *_: {"cannon": [(0.44, 0.42)], "stand": []})
+    # It's caught if the glitter has gone once our own crosshair, which is as bright, is away.
+    for caught in (True, False):
+        learner = make(tmp_path / str(caught), Harpooned(caught))
+        me, log = learner.sailors[0], []
+        learner.log = log.append
+        learner.lessons.counts = {"harpoon: both buttons": [50, 0]}
+        learner._man = lambda *_: (0.44, 0.42)
+        learner.harpoon(me, prey[1:])
+        good, bad = learner.lessons.counts["harpoon: both buttons"]
+        assert (good, bad) == ((54, 0) if caught else (50, 1)), log
+
+
+class Harpooned(Deck):
+    """A glittering thing in the water, a cannon, and the crosshair of whoever aims it."""
+
+    def __init__(self, works):
+        super().__init__()
+        self.works, self.there, self.cross = works, True, (0.5, 0.03)
+
+    def grab(self, wait=None):
+        rgb = np.full((360, 640, 3), (120, 180, 193), np.uint8)
+        rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
+        for shown, (x, y) in ((self.there, (510, 100)), (True, self.cross)):
+            if shown:
+                x, y = (int(x), int(y)) if x > 1 else (int(x * 640), int(y * 360))
+                rgb[max(0, y - 5) : y + 5, x - 5 : x + 5] = (200, 250, 235)
+        return Frame(rgb, self.now)
+
+    def apply(self, action):
+        self.cross = action.point or self.cross
+        if self.works and {"roll", "fire"} <= action.buttons:
+            self.there = False

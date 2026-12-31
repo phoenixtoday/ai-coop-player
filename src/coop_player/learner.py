@@ -49,7 +49,6 @@ LOOK_FOR = {
     "paddles": "paddle wheel at the back",  # only here so it isn't taken for the helm
     "arrow": "small yellow arrow pointing down",
     "enemy": "sea monster",
-    "harpoons": "black bucket with metal spikes",
     "tendril": "sparkling green tentacle in the water",
     "pier": "red wooden pier leading to the water",
     "ship": "wooden ship on the water",
@@ -79,10 +78,10 @@ FETCHED = ("plank", "generator")  # what code can tell to be in someone's hands
 BUTTONS = {"interact": "interact", "pick_up": "carry_cannon", "drop": "drop", "attack": "fire"}
 # Ways to harpoon something. The game doesn't say, so the best one is learned.
 HARPOON = {
-    "fetch one, then fire": (True, "fire"),
-    "fetch one, then the other button": (True, "roll"),
-    "fire": (False, "fire"),
-    "the other button": (False, "roll"),
+    "both buttons": (False, True),
+    "fetch one, then both buttons": (True, True),
+    "one button": (False, False),
+    "fetch one, then one button": (True, False),
 }
 BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
@@ -793,7 +792,7 @@ class Learner:
         return out
 
     def ideas(self, sailor: Sailor) -> list[Try]:
-        skip = {"marker", "arrow", "paddles", "harpoons", "tendril"} | LANDMARKS
+        skip = {"marker", "arrow", "paddles", "tendril"} | LANDMARKS
         things = [t for t in self.seen() if t.kind not in skip]
         if self._docked and all(t.kind != "wheel" for t in things):
             # The model may not have answered yet, and a random spot can lead back up the pier.
@@ -1116,7 +1115,7 @@ class Learner:
             self.fight()
             return
         if self._labelled and (catch := self._catch()):
-            self.harpoon(self.sailors[0], *catch)
+            self.harpoon(self.sailors[0], catch)
             return
         gunner = self.sailors[0]
         leak = any(t.kind == "hole" for t in self._quick(self.feed.grab().rgb))
@@ -1581,29 +1580,31 @@ class Learner:
             return None
         return gun
 
-    def _catch(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
-        """The harpoons and what to use them on. The model sees such things everywhere, so go by
-        two looks that agree, at places where they can be."""
+    def _catch(self) -> tuple[float, float] | None:
+        """Something to harpoon. The model sees such things everywhere, so go by two looks that
+        agree, at a place that glitters."""
         if self._docked or self._gunner or self.spotter.frame is None:
             return None
         if self.spotter.looks != self._caught_look:
             self._caught_look = self.spotter.looks
             things = self.spotter.things
-            box = [t[1:] for t in things if t.kind == "harpoons" and 0.25 < t.x < 0.34]
-            box = [at for at in box if 0.38 < at[1] < 0.5]
             prey = [t[1:] for t in things if t.kind == "tendril"]
             seen = self.spotter.frame.rgb
             prey = [at for at in prey if fools_eyes.glitter(seen, at) > 30]
-            self._caught = [*self._caught[-1:], (box[0], prey[0]) if box and prey else None]
+            # What's on the deck has been caught already.
+            prey = [at for at in prey if not (0.24 < at[0] < 0.8 and 0.33 < at[1] < 0.66)]
+            self._caught = [*self._caught[-1:], prey[0] if prey else None]
         if len(self._caught) < 2 or None in self._caught or self.clock() < self._harpoon_after:
             return None
-        (_, before), (box, prey) = self._caught
-        return (box, prey) if math.dist(before, prey) < 0.04 else None
+        before, prey = self._caught
+        return prey if math.dist(before, prey) < 0.04 else None
 
-    def harpoon(self, sailor: Sailor, box, prey) -> None:
+    def harpoon(self, sailor: Sailor, prey) -> None:
         """Try to harpoon something in the water. How is learned."""
         way = max(HARPOON, key=lambda w: self.lessons.guess(f"harpoon: {w}"))
-        fetch, button = HARPOON[way]
+        fetch, both = HARPOON[way]
+        box = [(at + off) for at, off in zip(fools_eyes.HARPOONS, self._shift, strict=True)]
+        box = (box[0] / 640, box[1] / 360)
         self._harpoon_after = self.clock() + 3
         guns = fools_eyes.stands(self.feed.grab().rgb, self._shift)["cannon"]
         if not guns:
@@ -1627,21 +1628,31 @@ class Learner:
         try:
             dx, dy = (prey[0] - gun[0]) * 16 / 9, prey[1] - gun[1]
             size = math.hypot(dx, dy) or 1.0
-            aim, start, gone = (dx / size, dy / size), self.clock(), None
-            while self.clock() < start + 8 and not self.stop() and not caught:
-                rgb, now = self.feed.grab().rgb, self.clock()
-                if self._crab(rgb) or self._ring(rgb):
+            aim = (dx / size, dy / size)
+            for _ in range(3):
+                start = self.clock()
+                while (now := self.clock()) < start + 2.8 and not self.stop():
+                    rgb = self.feed.grab().rgb
+                    if self._crab(rgb) or self._ring(rgb):
+                        return
+                    # Aim first. The game shows one button held and the other pressed with it.
+                    down = {"roll"} if start + 0.6 < now < start + 2.6 else set()
+                    if both and start + 1.2 < now < start + 1.5:
+                        down.add("fire")
+                    act = Action(buttons=frozenset(down), aim=aim, point=prey)
+                    sailor.output.apply(act)
+                    self.sleep(0.04)
+                # Our own crosshair glitters as well, so look when it's out of the way.
+                self.hold(sailor, Action(point=(0.5, 0.03)), 0.3)
+                looks = []
+                for _ in range(8):
+                    rgb = self.feed.grab().rgb
+                    if screen(rgb) == "game":
+                        looks.append(fools_eyes.glitter(rgb, prey))
+                    self.sleep(0.06)
+                caught = len(looks) >= 5 and max(looks) < 15
+                if caught or self.stop():
                     break
-                # Aim first, then a long press, in case it has to be pulled in.
-                down = now > start + 0.8 and (now - start - 0.8) % 2.0 < 1.6
-                buttons = frozenset({button}) if down else frozenset()
-                sailor.output.apply(Action(buttons=buttons, aim=aim, point=prey))
-                if fools_eyes.glitter(rgb, prey) < 15 and screen(rgb) == "game":
-                    gone = gone or now
-                    caught = now > gone + 1.0
-                else:
-                    gone = None
-                self.sleep(0.04)
         finally:
             sailor.output.release_all()
             self.press(sailor, "drop")

@@ -51,17 +51,25 @@ Works, tested on Linux only (Python 3.13):
 - Video is 640x360, 20 pictures a second, about 30 ms old. A command comes 1.3 s after the picture.
   Finding everything on the deck (`point_at`) takes about 5 s.
 - `coop-player learn` plays both sailors: Todd by `outputs/gamescope.py` (keys only the game gets),
-  Hink by a controller with its own name, because Proton hides Xbox ones. From the main menu it
-  starts a local game, walks to the ship (51 to 89 s in 10 fresh starts, with no clear trend), sails,
-  mends the hole and fights the tutorial's crab. **It has got past the crab once**, in the last of
-  about ten games. That's one win, not a rate.
-- The tutorial after the crab is new: Clarity says "Place the generator" (a seashell, to be put on a
-  pedestal, the round plates) and a cannon stands on the deck. The AI doesn't know what to do there
-  and keeps talking to Clarity. Next step.
+  Hink by a controller with its own name, because Proton hides Xbox ones. **It has finished the
+  whole tutorial once** (December 31, 2026), over several runs of the program in one game: walk to
+  the ship (51 to 89 s, no clear trend), sail, mend the hole, beat the crab, place the generator,
+  load the cannon, shoot, harpoon the tendril. One finish is not a rate. After it the game saves
+  and puts both in the harbor town, where a cook sells ship upgrades for tendrils. **The AI doesn't
+  know the town.** Next step.
 - How the crab fight goes: three rounds of hitting it on deck, then it stands off the ship and
-  throws glowing balls. A ring shows where one lands, 3 to 4 s later. A swing held for a second and
-  let go while the ball is **in the air** sends it back; three hits end the fight. Once it has
-  landed, a swing only puts it out. After 2.75 s it blows a hole.
+  throws glowing balls. The ball lands 3.6 to 3.9 s after its ring shows. A swing held for a second
+  and let go **before it lands** sends it back; three hits end the fight. Over all runs up to then,
+  swings in time hit 16 of 42, late ones 3 of 114. So everything is dropped for a ring, and the
+  landing is timed from when the ring first showed (`_ring_since`).
+- "Shoot it": carry the cannon to a stand on the crab's side, press "Use", aim with the mouse only
+  (walking keys step off). One sailor stays at the gun in a thread of his own while the other
+  reloads and answers balls. Code that loops over `self.sailors` in a fight should use `self.crew`.
+- Harpoon: man the cannon, hold the right mouse button and click the left. The harpoons are used up.
+- What's logged isn't always what happened. Checks have been fooled by splashes, by the glow of a
+  damaged hull and by our own crosshair. Look at the `film` folder of a run before believing a
+  result. Only the last few films are kept.
+- A lost ship starts the tutorial over.
 - `games/fools_eyes.py` sees the sailors, crab, holes, planks, ring and ball by color, in
   milliseconds. The model takes about 6 s a look on deck, too slow for a fight.
 - What's logged isn't always what happened: "HIT THE CRAB" misses some real hits, and earlier checks
@@ -88,7 +96,8 @@ camera, but haven't proved it. If the real stream does it too, look at `camera.p
 3. `coop-player press --game ship_of_fools`, as a controller, then as a keyboard. The game has a
    known fault where it ignores a second controller.
 4. Fill in the controls and the deck layout (docs/SHIP_OF_FOOLS.md).
-5. Place the generator, load and fire the cannon, then an ordinary battle.
+5. The harbor town: find the way back to the ship and set sail. Then an ordinary battle. Also
+   several fresh games, to see how often it gets through the tutorial.
 6. Record 300 or more screenshots, label them, train a small detector (RF-DETR Nano, Apache-2.0)
    and add it as another kind of eyes. The model then only gives commands.
 
