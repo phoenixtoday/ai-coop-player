@@ -6,8 +6,9 @@ import random
 import numpy as np
 
 from coop_player.capture import Frame
+from coop_player.explore import MoveTracker
 from coop_player.games.base import Thing
-from coop_player.games.fools_eyes import crab, on_deck
+from coop_player.games.fools_eyes import crab, landing, on_deck
 from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
@@ -318,3 +319,62 @@ def test_sees_holes_and_planks_at_once():
     assert abs(hx * 640 - 326) < 4 and abs(hy * 360 - 159) < 4
     assert abs(px * 640 - 385) < 5 and abs(py * 360 - 177) < 4
     assert len(seen["hole"]) == len(seen["plank"]) == 1
+
+
+def ring(rgb, x, y):
+    for a in np.linspace(0, 2 * np.pi, 200):
+        rgb[y + round(8 * np.sin(a)), x + round(11.3 * np.cos(a))] = (250, 236, 236)
+
+
+def test_sees_the_ring_where_something_lands():
+    deck = np.full((360, 640, 3), (203, 188, 184), np.uint8)
+    deck[152:166, 340:356] = (70, 65, 78)
+    assert landing(deck) is None
+    ring(deck, 267, 163)
+    x, y = landing(deck)
+    assert abs(x * 640 - 267) < 5 and abs(y * 360 - 163) < 5
+
+
+def test_learns_when_to_let_go(tmp_path):
+    """What is thrown lands 1.4 seconds after the ring appears, and must be hit just then."""
+
+    class Battle(Deck):
+        thrown, hole, sent_back, was = 0.0, False, 0, False
+
+        def grab(self, wait=None):
+            rgb = BOARDS.copy()
+            rgb[110:230, 150:490] = (203, 188, 184)
+            rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
+            if self.now < self.thrown + 1.4:
+                ring(rgb, 300, 175)
+            if self.hole:
+                rgb[168:182, 292:308] = (70, 65, 78)
+            x, y = int(self.x), int(self.y)
+            rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
+            return Frame(rgb, self.now)
+
+        def release_all(self):
+            held = self.action and "fire" in self.action.buttons
+            if held and abs(self.x - 300) < 30 and 1.1 < self.now - self.thrown < 1.5:
+                self.sent_back = self.thrown
+            super().release_all()
+
+        def sleep(self, seconds):
+            super().sleep(seconds)
+            if self.now > self.thrown + 1.45 and self.sent_back != self.thrown:
+                self.hole = True
+
+    battle = Battle()
+    battle.plank = None
+    learner = make(tmp_path, battle)
+    me = learner.sailors[0]
+    for _ in range(40):
+        me.tracker = MoveTracker(battle.x / 640, battle.y / 360 - me.FEET)
+        battle.sleep(1)
+        battle.thrown, battle.hole = battle.now + 0.001, False
+        battle.sleep(0.01)
+        learner.parry(learner._ring())
+    counts = {k: v for k, v in learner.lessons.counts.items() if "let go" in k}
+    good, bad = counts["let go after 1.3 s"]
+    assert good > 10 and bad == 0
+    assert max(counts, key=lambda k: counts[k][0]) == "let go after 1.3 s"

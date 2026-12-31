@@ -74,6 +74,8 @@ BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
 # Ways to swing at what climbs aboard: seconds pressed, seconds between. The best one is learned.
 SWINGS = {"quick": (0.08, 0.17), "steady": (0.1, 0.4), "held": (0.6, 0.15)}
+# When to let go of a held swing, in seconds after the ring on the deck appears. Learned as well.
+LET_GO = {"0.7": 0.7, "1.0": 1.0, "1.3": 1.3, "1.6": 1.6, "2.0": 2.0, "2.5": 2.5}
 NO_WAY = "couldn't get there"
 CHANGED = 40  # this many pixels must change and stay changed for a try to count
 
@@ -243,6 +245,8 @@ class Learner:
         self._mapped = 0
         self._labelled = False
         self._broke_off = False
+        self._ring_began = self._ring_until = -math.inf
+        self._ring_at = (0.0, 0.0)
         self._shift = (0, 0)  # how far the ship is from its usual place on screen
         self._dock_noted = -math.inf
         self._goal_again = 0.0  # not going back to where we boarded before this time
@@ -335,7 +339,7 @@ class Learner:
             if screen(frame.rgb) != "game":
                 sailor.output.release_all()
                 return False
-            if self._labelled and self._aboard and self._crab(frame.rgb):
+            if self._labelled and self._aboard and (self._crab(frame.rgb) or self._ring(frame.rgb)):
                 sailor.output.release_all()
                 self._broke_off = True
                 return False
@@ -908,6 +912,9 @@ class Learner:
                     self.find(each)
             self.fight()
             return
+        if self._labelled and (ring := self._ring()):
+            self.parry(ring)
+            return
         if self._labelled:
             self._see_hands(sailor)
         else:
@@ -1044,6 +1051,75 @@ class Learner:
             f"{'no harm done' if lost < 8 else 'the ship was hurt'}"
         )
 
+    def _ring(self, rgb: np.ndarray | None = None) -> tuple[float, float] | None:
+        """Where something is about to land on our deck."""
+        if self._docked:
+            return None
+        if ring := fools_eyes.landing(self.feed.grab().rgb if rgb is None else rgb, self._shift):
+            # Another place means another throw. Someone standing on it may hide it for a while.
+            if self.clock() > self._ring_until or math.dist(ring, self._ring_at) > 0.05:
+                self._ring_began = self.clock()
+            self._ring_until, self._ring_at = self.clock() + 0.6, ring
+        return ring
+
+    def parry(self, ring: tuple[float, float]) -> None:
+        """Stand where it lands with the swing held back, and let go in time to send it back."""
+        ready = [s for s in self.sailors if s.at]
+        if not ready:
+            self.find(self.sailors[0])
+            return
+        sailor = min(ready, key=lambda s: math.dist(s.at, ring))
+        if sailor.held != "empty":
+            self.press(sailor, "drop")
+            sailor.held = "empty"
+        way = max(LET_GO, key=lambda w: self.lessons.guess(f"let go after {w} s"))
+        began, let_go = self._ring_began, self._ring_began + LET_GO[way]
+        there, seen = None, self.clock()
+        while not self.stop() and self.clock() < began + 4.5:
+            rgb, now = self.feed.grab().rgb, self.clock()
+            if screen(rgb) != "game" or self._crab(rgb):
+                break
+            if self._ring(rgb):
+                seen = now
+            for each in ready:
+                each.tracker.update(rgb, still=each is not sailor or there is not None)
+            x, y = sailor.at
+            dx, dy = (ring[0] - x) * 16 / 9, ring[1] - y
+            far = math.hypot(dx, dy)
+            if there is None and far < 0.05:
+                there = now
+            if now > max(let_go, (there or now) + 0.15) and there is not None:
+                break
+            glow = fools_eyes.shot(rgb, ring)
+            at = glow or (ring[0], ring[1] - 0.2)
+            ax, ay = (at[0] - x) * 16 / 9, at[1] - y
+            size = math.hypot(ax, ay) or 1.0
+            move = (0.0, 0.0) if there is not None else (dx / far, dy / far)
+            fire = frozenset({"fire"}) if there is not None else frozenset()
+            aim = (ax / size, ay / size) if fire else None
+            sailor.output.apply(Action(move, fire, aim=aim, point=at if fire else None))
+            self.sleep(0.03)
+        released = self.clock()
+        sailor.output.release_all()
+        while not self.stop() and self.clock() < max(seen + 0.8, released + 0.8):
+            if self._ring(self.feed.grab().rgb):
+                seen = self.clock()
+            if self.clock() > began + 6:
+                break
+            self.sleep(0.05)
+        self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+        sailor.stuck = 1
+        holes = fools_eyes.on_deck(self.feed.grab().rgb, self._shift)["hole"]
+        hit = any(math.dist(h, ring) < 0.06 for h in holes)
+        in_time = there is not None and there < let_go
+        if in_time:
+            self.lessons.learn(f"let go after {way} s", good=2 * int(not hit), bad=int(hit))
+        self.log(
+            f"PARRY ({way} s) by {sailor.name}: "
+            f"{'in place' if in_time else 'too late'}, ring gone {seen - began:.1f} s after it "
+            f"came, {'it broke the deck' if hit else 'no hole'}"
+        )
+
     def _crab(self, rgb: np.ndarray) -> tuple[float, float] | None:
         at = None if self._docked else crab(rgb)  # they come at sea; the pier is red as well
         if at and any(math.dist(at, old) < 0.04 for old in self._scenery):
@@ -1148,10 +1224,38 @@ class Learner:
         with open(self.folder / "log.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(note) + "\n")
 
+    def _film(self) -> None:
+        """Keep a short film of what happens at sea, to learn its timing from. Only of the last
+        few runs, in the person's home."""
+        from PIL import Image
+
+        old = sorted(self.folder.parent.glob("*/film"))
+        for folder in old[:-3]:
+            for picture in folder.glob("*.jpg"):
+                picture.unlink()
+            folder.rmdir()
+        film, n, last = self.folder / "film", 0, None
+        while not self.stop() and n < 3000:
+            time.sleep(0.11)
+            if not self._aboard or self._docked:
+                continue
+            try:
+                frame = self.feed.grab()
+            except FeedStalled:
+                continue
+            if last is None:
+                film.mkdir(parents=True, exist_ok=True)
+            if frame.t != last:
+                last, n = frame.t, n + 1
+                name = film / f"{int((frame.t - self._game_began) * 1000):08d}.jpg"
+                Image.fromarray(frame.rgb).save(name, quality=80)
+
     def run(self, seconds: float, stop=lambda: False) -> None:
         end = self.clock() + seconds
         self.stop = lambda: stop() or self.clock() > end
         self._game_began = self.clock()
+        if self.folder and self.clock is time.monotonic:
+            threading.Thread(target=self._film, daemon=True).start()
         n = 0
         for sailor in self.sailors:  # a crosshair left over the deck would hide what's under it
             self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)

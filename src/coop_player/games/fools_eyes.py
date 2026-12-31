@@ -126,3 +126,53 @@ def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
         return False
     r, g, b = p[:, 0], p[:, 1], p[:, 2]
     return float(((r > 70) & (r - g > 18) & (r - b > 5)).mean()) > 0.5
+
+
+def shot(rgb: np.ndarray, to: tuple[float, float]) -> tuple[float, float] | None:
+    """The glowing thing that's flying at us: the part of it that's nearest to where it lands."""
+    p = rgb[::2, ::2].astype(np.int16)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    ys, xs = np.nonzero((r > 235) & (r - g > 35) & (r - b > 25) & (g > 90))
+    if len(ys) < 6:
+        return None
+    n = np.hypot(xs * 2 - to[0] * 640, ys * 2 - to[1] * 360).argmin()
+    return float(xs[n] * 2 / 640), float(ys[n] * 2 / 360)
+
+
+_TURN = np.linspace(0, 2 * np.pi, 28, endpoint=False)
+
+
+def _ring_points(size: float) -> list[tuple[int, int]]:
+    return [
+        (round(8.0 * size * float(np.sin(a))), round(11.3 * size * float(np.cos(a)))) for a in _TURN
+    ]
+
+
+def landing(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> tuple[float, float] | None:
+    """The bright ring on the deck where something thrown at us is about to land."""
+    left, top, right, bottom = 160 + shift[0], 126 + shift[1], 470 + shift[0], 212 + shift[1]
+    edge = 18
+    if left < edge or top < edge or right > 640 - edge or bottom > 360 - edge:
+        return None
+    p = rgb[top - edge : bottom + edge, left - edge : right + edge, 1].astype(np.float32)
+    high, wide = bottom - top, right - left
+
+    def around(size: float) -> np.ndarray:
+        """The green at each point of an ellipse of this size, for each place it could be."""
+        spots = _ring_points(size)
+        return np.stack(
+            [p[edge + y : edge + y + high, edge + x : edge + x + wide] for y, x in spots]
+        )
+
+    # A thin bright line all the way round, with bare deck inside.
+    line = np.maximum(around(0.95), around(1.06))
+    beside = np.maximum(around(0.74), around(1.28))
+    middle = around(0.5)
+    lit = (line > beside + 5).mean(0)
+    bare = ((middle > 150) & (middle < 222)).mean(0)
+    score = np.where(bare > 0.7, lit, 0)
+    if score.max() < 0.72:
+        return None
+    ys, xs = np.nonzero(score > score.max() - 0.04)
+    near = np.hypot(ys - ys[0], xs - xs[0]) < 8
+    return float((xs[near].mean() + left) / 640), float((ys[near].mean() + top) / 360)
