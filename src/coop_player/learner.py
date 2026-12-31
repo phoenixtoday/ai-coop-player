@@ -269,6 +269,7 @@ class Learner:
         self._dock_noted = -math.inf
         self._goal_again = 0.0  # not going back to where we boarded before this time
         self._boarded = False  # in this game
+        self._stepped_off = False
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
@@ -713,10 +714,22 @@ class Learner:
         chart.duds = [d for d in chart.duds if math.dist(d[1], self._last_cell) > 6]
         self.atlas.save()
 
+    def stepped_off(self) -> None:
+        """Back on land. On deck nobody counted from the island's start, so forget those counts."""
+        self.log("   stepped off the ship")
+        self._stepped_off = True
+        for each in self.sailors:
+            each.tracker = each.before = None
+
     def place(self, sailor: Sailor) -> None:
         """Work out where on the island we are, from views we know or from where we just were."""
         rgb = self.feed.grab().rgb
         known = self.views.locate(rgb)
+        off, self._stepped_off = self._stepped_off, False
+        if off and not known and self.island.goal:  # then we're still about where we boarded
+            x, y = self.island.goal
+            t = sailor.tracker
+            known = (t.x - x * CELL * 9 / 16, t.y - y * CELL)
         if known:
             sailor.tracker.scroll = list(known)
             sailor.tracker._old = rgb
@@ -748,6 +761,10 @@ class Learner:
     def ideas(self, sailor: Sailor) -> list[Try]:
         skip = {"marker", "arrow", "paddles"} | LANDMARKS
         things = [t for t in self.seen() if t.kind not in skip]
+        if self._docked and all(t.kind != "wheel" for t in things):
+            # The model may not have answered yet, and a random spot can lead back up the pier.
+            x, y = (at + off for at, off in zip(fools_eyes.WHEEL, self._shift, strict=True))
+            things.append(Thing("wheel", x / 640, y / 360))
         carried = [(s.held, s.at) for s in self.sailors if s.held != "empty" and s.at]
         things = [
             t for t in things
@@ -996,6 +1013,8 @@ class Learner:
             self.boarded()
             for each in self.sailors:
                 each.tracker = None
+        if ashore and self._aboard:
+            self.stepped_off()
         self._aboard = not ashore
         if ashore and sailor is not self.sailors[0]:
             return  # the view follows one who walks; two would pull it apart

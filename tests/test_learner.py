@@ -525,3 +525,24 @@ def test_carries_the_cannon_across_and_shoots_the_crab(tmp_path):
         if target := learner._target():
             learner.shoot(me, *target)
     assert deck.gun in (0, 1) and deck.shots > 5 and not deck.manned
+
+
+def test_knows_where_it_is_after_stepping_off_the_ship(tmp_path):
+    """On deck the scrolling isn't counted, so it must not be used as a place on the island."""
+    learner = make(tmp_path, Deck())
+    learner.island.goal, learner._aboard = (48, 22), True
+    me = learner.sailors[0]
+    me.tracker = MoveTracker(0.5, 0.5)
+    learner.stepped_off()
+    assert me.tracker is None and me.before is None
+    me.tracker = MoveTracker(0.5, 0.5)
+    learner.place(me)
+    assert learner.placed and math.dist(learner.cell(me), (48, 22)) <= 1
+
+
+def test_heads_for_the_wheel_at_the_dock_before_the_model_answers(tmp_path):
+    learner = make(tmp_path, Deck())
+    learner._labelled = learner._aboard = learner._docked = True
+    learner.sailors[0].tracker = MoveTracker(0.5, 0.5)
+    learner.spotter.frame = None
+    assert {idea.thing for idea in learner.ideas(learner.sailors[0])} == {"wheel"}
