@@ -90,6 +90,7 @@ RELEASE = {
 }
 SPEED = 190  # pixels a second that the ball flies
 CHARGE = 1.0  # seconds
+LANDS = 3.7  # seconds from when the ring shows to when the ball lands in it
 FUSE = 2.75  # seconds from when it lands to when it blows a hole in the deck
 HEAD = 0.033  # how far the middle of a sailor is below its head
 NO_WAY = "couldn't get there"
@@ -266,7 +267,7 @@ class Learner:
         self._labelled = False
         self._broke_off = False
         self._lay: list[Thing] = []  # what was lying around at the last look
-        self._ring_began = self._ring_until = -math.inf
+        self._ring_until = -math.inf
         self._ring_at = (0.0, 0.0)
         self._shift = (0, 0)  # how far the ship is from its usual place on screen
         self._dock_noted = -math.inf
@@ -1133,18 +1134,18 @@ class Learner:
             lay = self._loose() if self._labelled else []
             quiet, before = self.window(where, r=r), self.window(where, r=r)
             hands = self.window(sailor.at) if exact and sailor.held != "empty" else None
-            aim = None
+            aim, calm = None, True
             if idea.command == "attack":
                 dx, dy = idea.at[0] - sailor.at[0], idea.at[1] - sailor.at[1]
                 size = math.hypot(dx, dy) or 1.0
                 aim = (dx / size, dy / size)
             if idea.long:
                 act = Action(buttons=frozenset({BUTTONS[idea.command]}))
-                self.hold(sailor, act, 1.5)
-                sailor.output.release_all()
+                calm = self._wait(sailor, 1.5, act)
             else:
                 self.press(sailor, idea.command, aim, idea.at if aim else None)
-            self.sleep(0.6)
+            if not calm or not self._wait(sailor, 0.6):
+                return  # a ball is coming, so we'll never know whether it worked
             after = self.window(where, r=r)
             # What changes without us, such as water, doesn't count.
             noise, change = settled_change(quiet, before), settled_change(before, after)
@@ -1262,11 +1263,38 @@ class Learner:
         if self._docked:
             return None
         if ring := fools_eyes.landing(self.feed.grab().rgb if rgb is None else rgb, self._shift):
-            # Another place means another throw. Someone standing on it may hide it for a while.
-            if self.clock() > self._ring_until or math.dist(ring, self._ring_at) > 0.05:
-                self._ring_began = self.clock()
             self._ring_until, self._ring_at = self.clock() + 0.6, ring
         return ring
+
+    def _ring_since(self, ring: tuple[float, float]) -> float | None:
+        """When this ring first showed, from the pictures we've kept. None if we can't tell."""
+        frames = self.feed.clip(40, 0.1)[::-1]  # the newest first
+        since = frames[0].t
+        for frame in frames:
+            if since - frame.t > 0.7:  # someone may stand on it for a moment
+                return since
+            at = fools_eyes.landing(frame.rgb, self._shift)
+            if at and math.dist(at, ring) < 0.05:
+                since = frame.t
+        return None  # it was there all along
+
+    def _alarm(self, sailor: Sailor) -> bool:
+        """Is a ball on its way? That can't wait until we've finished what we're doing."""
+        if not (self._labelled and self._aboard) or self._reloading or sailor.held == "cannon":
+            return False
+        return self._ring() is not None
+
+    def _wait(self, sailor: Sailor, seconds: float, action: Action | None = None) -> bool:
+        """Wait, perhaps with a button down. False if something more urgent came up."""
+        end, calm = self.clock() + seconds, True
+        while calm and self.clock() < end and not self.stop():
+            if action:
+                sailor.output.apply(action)
+            self.sleep(0.06)
+            calm = not self._alarm(sailor)
+        if action:
+            sailor.output.release_all()
+        return calm
 
     def parry(self, ring: tuple[float, float]) -> None:
         """Hold a swing beside the ring until the glowing ball has landed, then let go to send it
@@ -1276,10 +1304,14 @@ class Learner:
             if sailor.held != "empty":
                 self.press(sailor, "drop")
                 sailor.held = "empty"
-        way = max(RELEASE, key=lambda w: self.lessons.guess(f"let go {w} it lands"))
+        way = max(RELEASE, key=lambda w: self.lessons.guess(f"swing {w} it lands"))
         began = shown = game = self.clock()
         crab_at, landed, gone = (ring[0], 0.1), None, None
-        due, far_off, crab_seen = None, math.inf, None  # when it should land
+        far_off, crab_seen = math.inf, None
+        since = self._ring_since(ring)
+        due = since + LANDS if since else None  # when it should land
+        spare = due - began if due else None
+        timely = False  # did we let go of a full swing before it landed?
         held: dict[str, float] = {}  # since when each has been holding the swing
         rest: dict[str, float] = {}  # until when each lets the button be
         swings, tapped, back = 0, False, False
@@ -1298,7 +1330,7 @@ class Learner:
             if new and landed is None:
                 ring, shown = new, now
             if landed is None and (off := fools_eyes.coming(rgb, ring)):
-                if 60 < off < far_off < 140:  # two looks in a row, coming nearer
+                if since is None and 60 < off < far_off < 140:  # two looks in a row, coming nearer
                     due = now + off / SPEED
                 far_off = off
             if fools_eyes.ball(rgb, ring, new=landed is None) and not new:
@@ -1325,6 +1357,7 @@ class Learner:
                     if let_go:
                         tapped = tapped or not ready
                         swings += ready
+                        timely = timely or (ready and landed is None)
                         del held[me]
                         rest[me] = now + 0.25
                 act, near = self._bat(sailor, ring, crab_at, me in held)
@@ -1341,10 +1374,12 @@ class Learner:
             self.log("BALL: it never landed")
             return
         lay = (gone or self.clock()) - landed if landed else 0.0
-        if back or swings:
-            self.lessons.learn(f"let go {way} it lands", good=4 * int(back), bad=int(not back))
+        if timely:  # a late swing says nothing about the best moment
+            self.lessons.learn(f"swing {way} it lands", good=4 * int(back), bad=int(not back))
         what = "HIT THE CRAB" if back else "put out" if lay < FUSE - 0.3 else "it blew up"
         quick = ", a quick one" if tapped else ""
+        quick += ", in time" if timely else ", too late"
+        quick += f", {spare:.1f} s to spare" if spare is not None else ", no idea when"
         self.log(
             f"BALL (let go {way} it lands): {swings} held swings{quick}, after {lay:.1f} s: {what}"
         )
