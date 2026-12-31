@@ -287,6 +287,7 @@ class Learner:
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
         self._reload_after = self._swat_after = -math.inf
+        self._stalled = 0  # times that a paused game didn't react
         self._caught: list[tuple] = []  # what the last looks said about something to harpoon
         self._caught_look = 0
         self._harpoon_after = -math.inf
@@ -1061,10 +1062,18 @@ class Learner:
                         self.lessons.learn(self.tries[-1].key, bad=2)  # chatting leads nowhere
                 else:
                     self.moved_on("a new conversation started")
-            self.press(sailor, "interact")
-            self.log("a conversation: moving it on")
+            before = self.feed.grab().rgb
+            if self._stalled < 3:
+                self.press(sailor, "interact")
+                self.log("a conversation: moving it on")
+            else:
+                self._wake(self._stalled - 3)
             self.sleep(1.0)
+            after = self.feed.grab().rgb
+            still = (np.abs(after.astype(np.int16) - before).max(-1) > 40).mean() < 0.002
+            self._stalled = self._stalled + 1 if still else 0
             return
+        self._stalled = 0
         self._talked = False
         ashore = not self.on_deck()
         if ashore and self._aboard and not self.views.locate(self.feed.grab().rgb):
@@ -1197,6 +1206,15 @@ class Learner:
         self.no_way += idea.result == NO_WAY
         self.log(f"{sailor.name}: {idea.key} at {idea.at[0]:.2f}, {idea.at[1]:.2f}: {idea.result}")
         self._note(sailor, idea)
+
+    def _wake(self, n: int) -> None:
+        """The game stands still until someone does what it has just taught, such as a roll. So
+        go through the buttons, for each sailor. None of them opens a menu."""
+        sailor = self.sailors[n % len(self.sailors)]
+        button = ("roll", "fire", "drop", "interact")[n // len(self.sailors) % 4]
+        self.log(f"the game waits for something: {sailor.name} tries {button}")
+        self.hold(sailor, Action((1.0, 0.0), frozenset({button})), 0.25)
+        sailor.output.release_all()
 
     def _heard_before(self, rgb: np.ndarray) -> bool:
         """The same first line again isn't progress, or it would talk to one person forever."""

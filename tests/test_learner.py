@@ -757,3 +757,27 @@ def test_tries_other_ways_on_the_sea_map_until_one_works():
         assert not game.sailing
         way.step(screen(game.grab().rgb))
     assert game.sailing and way._way == 2, log
+
+
+def test_finds_the_button_a_paused_game_waits_for(tmp_path):
+    class Lesson(Deck):
+        """Black bars above and below, and nothing moves until someone rolls."""
+
+        learned = False
+
+        def grab(self, wait=None):
+            rgb = np.full((360, 640, 3), (60, 90, 40), np.uint8)
+            if not self.learned:
+                rgb[:40] = rgb[-40:] = 0
+            return Frame(rgb, self.now)
+
+        def apply(self, action):
+            self.learned = self.learned or "roll" in action.buttons
+
+    game = Lesson()
+    learner = make(tmp_path, game)
+    assert screen(game.grab().rgb) == "talk"
+    for _ in range(6):
+        if screen(game.grab().rgb) == "talk":
+            learner.turn(learner.sailors[0])
+    assert game.learned
