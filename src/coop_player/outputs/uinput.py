@@ -82,13 +82,20 @@ class Device:
 
 
 class UInputGamepad:
-    """Looks like a wired Xbox 360 controller, the one every game knows."""
+    """Looks like a wired Xbox 360 controller, the one every game knows.
 
-    def __init__(self, bindings: Bindings, device=None) -> None:
+    Proton hides those and has Steam pass them on, which fails in Desktop Mode. With `own_name`
+    it's a controller Proton doesn't know, and the game reads it directly.
+    """
+
+    def __init__(self, bindings: Bindings, device=None, own_name: bool = False) -> None:
         stick, trigger = (-32768, 32767), (0, 255)
         self.bindings, self._last = bindings, {}
+        name = ("Co-op player pad", 0x1209, 3) if own_name else (
+            "Microsoft X-Box 360 pad", 0x045E, 0x028E
+        )  # fmt: skip
         self._device = device or Device(
-            "Microsoft X-Box 360 pad", 0x045E, 0x028E, PAD_BUTTONS.values(),
+            *name, PAD_BUTTONS.values(),
             {ABS_X: stick, ABS_Y: stick, ABS_RX: stick, ABS_RY: stick,
              ABS_Z: trigger, ABS_RZ: trigger, 0x10: (-1, 1), 0x11: (-1, 1)},
         )  # fmt: skip

@@ -10,7 +10,7 @@ from .base import Output, RecordingOutput, SafeOutput
 
 __all__ = ["KINDS", "Output", "RecordingOutput", "SafeOutput", "make_output"]
 
-KINDS = ["auto", "keyboard", "gamepad", "bridge", "none"]
+KINDS = ["auto", "keyboard", "gamepad", "bridge", "gamescope", "none"]
 
 
 def make_output(kind: str, bindings: Bindings, region=None) -> Output:
@@ -19,6 +19,7 @@ def make_output(kind: str, bindings: Bindings, region=None) -> Output:
     keyboard  a keyboard and mouse: Mac events, or a virtual device on SteamOS and Linux
     gamepad   a virtual Xbox controller on SteamOS and Linux; on a Mac, the Wine bridge
     bridge    the Wine bridge on any computer
+    gamescope a keyboard and mouse that only the game inside gamescope receives
     auto      keyboard on a Mac, gamepad on SteamOS and Linux
     """
     mac = sys.platform == "darwin"
@@ -34,6 +35,10 @@ def make_output(kind: str, bindings: Bindings, region=None) -> Output:
         from .desktop import DesktopKeyboardMouse
 
         return DesktopKeyboardMouse(bindings, region)
+    if kind == "gamescope":
+        from .gamescope import GamescopeKeyboardMouse
+
+        return GamescopeKeyboardMouse(bindings)
     if kind == "bridge" or (kind == "gamepad" and mac):
         from .bridge import BridgeGamepad
 

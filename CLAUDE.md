@@ -5,6 +5,8 @@
 An open source AI companion that sends controller or keyboard signals as player 2 in desktop co-op
 games. Their choices so far, newest first:
 
+- The AI must play by itself, using the vision model and some helper code, and learn and improve.
+  **Don't steer the game by hand.** It plays both sailors for now (December 30, 2026).
 - It must listen and speak, react like a real player, name itself or be renamed, and remember.
 - The Steam Machine must stream live video to the vision model, so the model can give commands.
 - The Steam Machine is the machine to play and test on. They also have a Steam Deck, which may not
@@ -43,8 +45,23 @@ Works, tested on Linux only (Python 3.13):
 - The Mac controller bridge: the C code answers correctly when built for Linux with stand-in
   headers. It builds for Windows but hasn't been loaded by Wine.
 
-Never run: the real game, a Steam Machine or Deck, real gamescope, speech on Linux with real sound.
-So nobody knows yet how well Qwen3.5-4B reads Ship of Fools, or how fast on a Steam Machine. On the
+**On the real Steam Machine with the real game** (December 30, 2026, Desktop Mode, game started with
+`gamescope -f -- %command%`):
+
+- Video is 640x360, 20 pictures a second, about 30 ms old. A command comes 1.3 s after the picture.
+  Finding everything on the deck (`point_at`) takes about 5 s.
+- `coop-player learn` plays both sailors: Todd by `outputs/gamescope.py` (keys only the game gets),
+  Hink by a controller with its own name, because Proton hides Xbox ones. It got from the menus into
+  a local game, and once repaired the tutorial's hole, which moved the story on. It hasn't won a
+  battle. The scoring was changed after that and hasn't earned a credit in the real game yet.
+- On the island the view scrolls, which `MoveTracker` can't handle, so walking fails there. Next step.
+- The model finds things well if asked in plain words ("black broken gap in the deck", not "hole").
+  It can't judge whether a try worked: it said yes 18 of 18 times while nothing moved.
+- The ship lies sideways, with cannon places along the top and bottom. `games/ship.py` assumes left
+  and right, so `run` doesn't fit the real game yet.
+- Between two runs the game went back to its main menu. Nobody knows why.
+
+Never run: Gaming Mode with the game, a Steam Deck, speech on Linux with real sound. On the
 practice ship it finds enemies well but misses most holes, and with `--eyes model` the ship sinks.
 
 Known oddity: the imitation stream in the tests stopped after one picture in about 1 start in 12,
@@ -80,6 +97,9 @@ network.
   `games/ship.py` what a crew member does, `outputs/` one file per way to press things.
 - **Never connect to and leave gamescope's stream repeatedly**, and don't ask it for a particular
   format. Both are reported to crash it or switch its stream off. Only `camera.py` may read it.
+- `learner.py` is the self-playing loop, `games/fools_screens.py` knows the screens. It presses
+  nothing on a screen it doesn't know, and never chooses Online. Keep it that way.
+- Lessons and pictures from `learn` are in `~/.local/share/coop-player/`, outside the repository.
 - Never act on an old picture. `Feed.grab` raises instead of returning one.
 - `PracticeAdapter` may only use pixels. It must never read `PracticeShip`.
 - The model only gives a command from a fixed list and points at things. It never presses a button.

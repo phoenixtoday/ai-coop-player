@@ -446,6 +446,52 @@ def cmd_run(args) -> int:
     return 0 if rep.goals else 1
 
 
+def cmd_learn(args) -> int:
+    """Play both sailors without any help, keeping what works for next time."""
+    from .companion.memory import default_path
+    from .learner import Learner, Lessons, Spotter
+    from .outputs.gamescope import GamescopeKeyboardMouse
+    from .outputs.uinput import UInputGamepad
+
+    args.game = "ship_of_fools"
+    bindings, feed, stop = _bindings(args), _feed(args), threading.Event()
+    lessons = Lessons()
+    folder = default_path().parent / "learning" / time.strftime("%Y%m%d-%H%M%S")
+    with (
+        SafeOutput(GamescopeKeyboardMouse(bindings)) as green,
+        SafeOutput(UInputGamepad(bindings, own_name=True)) as blue,
+    ):
+        time.sleep(3)  # the game needs a moment to notice a new controller
+        for name in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(name, lambda *_: stop.set())
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+        print(f"Playing. To stop: `coop-player stop`. Notes go to {folder}", flush=True)
+        spotter = Spotter(feed, _model(args, timeout=20))
+        learner = Learner(
+            feed, spotter, {"green": green, "blue": blue}, lessons, folder,
+            log=lambda line: print(line, flush=True),
+        )  # fmt: skip
+        try:
+            learner.run(args.seconds, stop.is_set)
+        finally:
+            spotter.stop.set()
+            PID_FILE.unlink(missing_ok=True)
+    feed.close()
+    results = [t.result for t in learner.tries]
+    summary = {
+        "tries": len(results),
+        "changed_something": sum(r.startswith("changed") for r in results),
+        "could_not_get_there": sum(r.startswith("couldn't") for r in results),
+        "times_the_goal_moved_on": learner.progress,
+        "looks": spotter.looks,
+        "seconds_a_look": _middle(spotter.model.seconds),
+        "errors": spotter.errors[:5],
+        "lessons": lessons.words(),
+    }
+    print(json.dumps(summary, indent=2))
+    return 0 if results else 1
+
+
 def cmd_stop(args) -> int:
     """Stop a running player from another terminal."""
     if args.camera:
@@ -570,6 +616,9 @@ def main(argv: list[str] | None = None) -> int:
         help="who finds things on the practice ship; other games have only the model for now",
     )
     s.add_argument("--layout", help="layout file of the ship's deck, for ship_of_fools")
+    s.add_argument("--seconds", type=float, default=600)
+    s = add("learn", cmd_learn, screen, model)
+    s.add_argument("--controls", help="controls file, instead of the built-in one")
     s.add_argument("--seconds", type=float, default=600)
     s = add("talk", cmd_talk, model, talk)
     s.add_argument("--talk", choices=["text", "voice"], default="voice")

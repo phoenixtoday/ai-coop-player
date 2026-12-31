@@ -1,0 +1,105 @@
+"""Which screen of Ship of Fools is showing, and the way from the menus into a local game.
+
+A player that presses buttons must know when it isn't in the game. These checks look at a few
+places in the camera's 640x360 picture. On a screen they don't know, nothing is pressed. From the
+menus there's only one way on: Play, Local, both sailors join. Never Online.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..controls import IDLE, Action, press
+
+SIZE = (360, 640)
+MENU_ROWS = {"play": 173, "join_friend": 191, "options": 210, "credits": 228, "exit": 246}
+TITLES = {"play": (74, 90), "options": (100, 114), "join": (148, 164)}  # where its frame ends
+
+
+def talking(rgb: np.ndarray) -> bool:
+    """During a conversation the game puts black bars above and below the picture."""
+    bar = rgb.shape[0] // 12
+    return bool(rgb[:bar].mean() < 4 and rgb[-bar // 2 :].mean() < 12 and rgb.mean() > 12)
+
+
+def _white(part: np.ndarray) -> np.ndarray:
+    return part.min(-1) > 205
+
+
+def _teal(part: np.ndarray) -> int:
+    p = part.astype(int)
+    return int(((p[..., 0] < 90) & (p[..., 1] > 180) & (p[..., 2] > 150)).sum())
+
+
+def menu_row(rgb: np.ndarray) -> str | None:
+    """The main menu's chosen line. Its frame fades in and out, so ask about several pictures."""
+    ends = {
+        name: int(_white(rgb[y - 7 : y + 8, 450:458]).sum())
+        + int(_white(rgb[y - 7 : y + 8, 502:511]).sum())
+        for name, y in MENU_ROWS.items()
+    }
+    best = max(ends, key=ends.get)
+    others = sum(ends.values()) - ends[best]
+    return best if ends[best] >= 8 and others <= 3 else None
+
+
+def screen(rgb: np.ndarray) -> str:
+    """game, talk, main, play, options, join or unknown."""
+    if rgb.shape[:2] != SIZE:
+        return "unknown"
+    if talking(rgb):
+        return "talk"
+    ship, purse = _white(rgb[18:34, 18:64]).sum(), _white(rgb[18:66, 596:624]).sum()
+    if ship > 60 and purse > 100:
+        return "game"
+    line = _white(rgb[26:29, 0:200]).any(0)
+    end = 200 if line.all() else int(line.argmin())
+    for name, (low, high) in TITLES.items():
+        if low <= end <= high:
+            return name
+    return "main" if menu_row(rgb) else "unknown"
+
+
+class WayIn:
+    """Takes both sailors from the menus into a local game, checking the screen at every step."""
+
+    # Each joins, each takes the character on offer, then start.
+    JOINING = (("green", "interact"), ("blue", "interact")) * 2 + (("blue", "start"),)
+
+    def __init__(self, outputs: dict, grab, sleep, log) -> None:
+        self.outputs, self.grab, self.sleep, self.log = outputs, grab, sleep, log
+        self._step = 0
+
+    def _tap(self, who: str, action: Action) -> None:
+        self.outputs[who].apply(action)
+        self.sleep(0.12)
+        self.outputs[who].apply(IDLE)
+        self.sleep(0.8)
+
+    def step(self, where: str) -> None:
+        if where != "join":
+            self._step = 0
+        if where == "main":
+            rows = []
+            for _ in range(8):  # the frame around the chosen line comes and goes
+                rows.append(menu_row(self.grab().rgb))
+                self.sleep(0.1)
+            row = next((r for r in reversed(rows) if r), None)
+            if row == "play":
+                self._tap("green", press("interact"))
+            elif row:
+                self._tap("green", Action((0.0, -1.0)))
+        elif where == "play":
+            rgb = self.grab().rgb
+            local, online = _teal(rgb[100:111, 34:72]), _teal(rgb[121:132, 34:72])
+            if online > 5:
+                self._tap("green", Action((0.0, -1.0)))
+            elif local > 5:
+                self.log("choosing a local game")
+                self._tap("green", press("interact"))
+        elif where == "join" and self._step < len(self.JOINING):
+            who, button = self.JOINING[self._step]
+            self.log(f"{who}: {button} to join the crew")
+            self._tap(who, press(button))
+            self._step += 1
+        self.sleep(0.3)

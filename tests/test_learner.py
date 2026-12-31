@@ -1,0 +1,188 @@
+"""The self-playing loop, on a tiny pretend deck instead of the game."""
+
+import json
+import random
+
+import numpy as np
+
+from coop_player.capture import Frame
+from coop_player.games.base import Thing
+from coop_player.games.fools_screens import WayIn, screen, talking
+from coop_player.learner import Learner, Lessons, Try, settled_change
+
+
+class Deck:
+    """One blue sailor and a plank that disappears when used. Time passes only on sleep."""
+
+    def __init__(self):
+        self.talk_until = 0.0
+        self.now, self.x, self.y = 0.0, 200.0, 170.0
+        self.plank, self.wall = (400, 170), 1000
+        self.action = None
+        self.water = random.Random(1)
+
+    def apply(self, action):
+        self.action = action
+        if "interact" in action.buttons and self.plank:
+            if abs(self.x - self.plank[0]) < 30:
+                self.plank, self.talk_until = None, self.now + 4  # the game has something to say
+
+    def release_all(self):
+        self.action = None
+
+    def sleep(self, seconds):
+        if self.action:
+            self.x = min(self.wall, self.x + self.action.move[0] * 140 * seconds)
+            self.y += self.action.move[1] * 140 * seconds
+        self.now += seconds
+
+    def grab(self, wait=None):
+        rgb = np.full((360, 640, 3), 120, np.uint8)
+        rgb[250:] = self.water.randrange(80, 200)  # never still
+        if self.plank:
+            x, y = self.plank
+            rgb[y + 12 : y + 24, x - 14 : x + 14] = (150, 90, 40)
+        x, y = int(self.x), int(self.y)
+        rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
+        rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255  # the icons that are there during play
+        if self.now < self.talk_until:
+            rgb[:42] = rgb[-42:] = 0
+        return Frame(rgb, self.now)
+
+
+class Spotter:
+    looks = 1
+
+    def __init__(self, deck):
+        self.deck = deck
+
+    @property
+    def things(self):
+        if not self.deck.plank:
+            return []
+        x, y = self.deck.plank
+        return [Thing("marker", x / 640, (y - 60) / 360), Thing("plank", x / 640, y / 360)]
+
+
+def make(tmp_path, deck):
+    lessons = Lessons(tmp_path / "lessons.json", random.Random(3))
+    return Learner(
+        deck, Spotter(deck), {"blue": deck}, lessons, tmp_path / "run",
+        log=lambda _: None, clock=lambda: deck.now, sleep=deck.sleep,
+    )  # fmt: skip
+
+
+def test_finds_itself_tries_things_and_measures_what_worked(tmp_path):
+    deck = Deck()
+    learner = make(tmp_path, deck)
+    learner.run(90)
+    assert deck.plank is None, "it never worked out how to pick up the plank"
+    good, _ = Lessons(tmp_path / "lessons.json").counts["empty: interact plank"]
+    assert good == 4 and learner.progress == 1
+    assert not any("attack" in k for k in learner.lessons.counts)
+    assert "tried" in json.loads((tmp_path / "run" / "log.jsonl").read_text().splitlines()[0])
+
+
+def test_a_wall_is_not_a_failed_button(tmp_path):
+    deck = Deck()
+    deck.wall = 260
+    learner = make(tmp_path, deck)
+    sailor = learner.sailors[0]
+    assert learner.find(sailor)
+    assert not learner.walk(sailor, (400 / 640, 170 / 360), 0.045)
+    assert learner.lessons.counts == {} and deck.now < 12
+
+
+def test_moving_water_is_not_a_result():
+    rng = np.random.default_rng(0)
+    before = [rng.integers(0, 255, (50, 50, 3), np.uint8) for _ in range(5)]
+    after = [rng.integers(0, 255, (50, 50, 3), np.uint8) for _ in range(5)]
+    assert settled_change(before, after) == 0
+    still = [np.zeros((50, 50, 3), np.uint8)] * 5
+    assert settled_change(still, [f + 90 for f in still]) == 2500
+
+
+def test_what_works_is_tried_more(tmp_path):
+    lessons = Lessons(tmp_path / "lessons.json", random.Random(0))
+    lessons.learn("empty: interact plank", good=6)
+    lessons.learn("empty: attack plank", bad=6)
+    draws = [
+        lessons.guess("empty: interact plank") > lessons.guess("empty: attack plank")
+        for _ in range(100)
+    ]
+    assert sum(draws) > 90
+    assert Lessons(lessons.path).counts == lessons.counts
+
+
+def test_a_damaged_notebook_is_kept(tmp_path):
+    path = tmp_path / "lessons.json"
+    path.write_text("{oops")
+    assert Lessons(path).counts == {}
+    assert path.with_suffix(".damaged").exists()
+
+
+def test_notices_a_conversation():
+    rgb = np.full((360, 640, 3), 120, np.uint8)
+    assert not talking(rgb)
+    rgb[:42] = rgb[-42:] = 0
+    assert talking(rgb) and not talking(np.zeros_like(rgb))
+
+
+def test_the_goal_moves_on_only_when_seen_twice(tmp_path):
+    deck = Deck()
+    learner = make(tmp_path, deck)
+    eyes = learner.spotter = type("Eyes", (), {"looks": 0, "things": []})()
+    key = "empty: interact plank"
+    learner.tries = [Try("interact", "plank", (0.5, 0.5), key, 0.0, "changed 99 pixels")]
+
+    def look(*spots):
+        eyes.looks, eyes.things = eyes.looks + 1, [Thing("marker", *s) for s in spots]
+        learner.check_progress()
+
+    for spots in [(0.5, 0.3)], [(0.5, 0.3)], [], [(0.8, 0.3)], [(0.5, 0.3)], []:
+        look(*spots)
+    assert learner.progress == 0, "a slip of the eyes isn't progress"
+    look((0.8, 0.3))
+    look((0.8, 0.3))
+    assert learner.progress == 1 and learner.lessons.counts[key] == [4, 0]
+
+
+def play_menu(teal_row):
+    rgb = np.full((360, 640, 3), 40, np.uint8)
+    rgb[26:29, 0:80] = 255
+    rgb[teal_row - 3 : teal_row + 3, 38:60] = (40, 220, 190)
+    return rgb
+
+
+def test_never_chooses_online():
+    class Menu:
+        row, chosen = 126, None
+
+        def apply(self, action):
+            if "interact" in action.buttons:
+                self.chosen = self.row
+            elif action.move[1] < 0:
+                self.row = 105
+
+    menu = Menu()
+    way = WayIn(
+        {"green": menu}, lambda: Frame(play_menu(menu.row), 0.0), lambda s: None, lambda t: None
+    )
+    assert screen(play_menu(126)) == "play"
+    way.step("play")
+    assert menu.chosen is None and menu.row == 105
+    way.step("play")
+    assert menu.chosen == 105
+
+
+def test_presses_nothing_on_an_unknown_screen(tmp_path):
+    deck = Deck()
+    learner = make(tmp_path, deck)
+    plain = Frame(np.full((360, 640, 3), 90, np.uint8), 0.0)
+    learner.feed = type("Feed", (), {"grab": lambda self, wait=None: plain})()
+    learner.way_in.grab = learner.feed.grab
+    pressed = []
+    deck.apply = pressed.append
+    learner.turn(learner.sailors[0])
+    learner.press(learner.sailors[0], "interact")
+    assert screen(plain.rgb) == "unknown" and pressed == []

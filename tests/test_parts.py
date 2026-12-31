@@ -135,11 +135,20 @@ def test_says_so_when_macos_hides_the_windows(monkeypatch):
         capture.ScreenCapture().grab()
 
 
-def test_refuses_controls_the_game_does_not_have():
+def controls_with_a_blank(folder):
+    """The shipped controls, with one key not filled in."""
+    controls = json.loads(CONTROLS.read_text())
+    controls["keyboard"]["interact"] = None
+    path = folder / "controls.json"
+    path.write_text(json.dumps(controls))
+    return path
+
+
+def test_refuses_controls_the_game_does_not_have(tmp_path):
     with pytest.raises(KeyError):
         BINDINGS.keys_for(press("quit"))
-    unknown = Bindings.load(CONTROLS)
-    assert "interact" in unknown.missing("keyboard") and unknown.missing("gamepad") == []
+    unknown = Bindings.load(controls_with_a_blank(tmp_path))
+    assert unknown.missing("keyboard") == ["interact"] and unknown.missing("gamepad") == []
     with pytest.raises(ValueError, match="filled in"):
         unknown.keys_for(press("interact"))
 
@@ -246,7 +255,10 @@ def test_run_refuses_a_keyboard_with_unknown_keys(tmp_path, monkeypatch):
         cli, "make_output", lambda *a: UInputKeyboardMouse(BINDINGS, FakeDevice(), FakeDevice())
     )
     with pytest.raises(SystemExit, match="controls menu"):
-        main(["run", "--game", "ship_of_fools", "--layout", str(tmp_path / "deck.json")])
+        main(
+            ["run", "--game", "ship_of_fools", "--layout", str(tmp_path / "deck.json")]
+            + ["--controls", str(controls_with_a_blank(tmp_path))]
+        )
 
 
 def test_idle_is_idle():
