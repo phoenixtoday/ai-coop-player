@@ -139,7 +139,8 @@ def test_walks_to_a_landmark_seen_twice(tmp_path):
             eyes.look()
 
     learner = Learner(
-        island, eyes, {"green": island}, Lessons(tmp_path / "l.json", random.Random(1)),
+        # With some other seeds it gets there by luck, before a second look from another spot.
+        island, eyes, {"green": island}, Lessons(tmp_path / "l.json", random.Random(5)),
         log=said.append, clock=lambda: island.now, sleep=sleep,
     )  # fmt: skip
     learner.on_deck = lambda: island.arrived is not None
@@ -147,7 +148,8 @@ def test_walks_to_a_landmark_seen_twice(tmp_path):
     learner.run(300, stop=lambda: learner._aboard)
     assert any("walking to a pier" in line for line in said)
     assert not any("walking to a ship" in line for line in said)
-    assert island.arrived is not None and learner.lessons.counts["walk to pier"][0] == 1
+    good, bad = learner.lessons.counts["walk to pier"]
+    assert island.arrived is not None and good > bad
 
 
 def test_the_map_holds_after_losing_itself(tmp_path):
@@ -171,3 +173,84 @@ def test_the_map_holds_after_losing_itself(tmp_path):
         me.tracker = None
         assert learner.find(me)
     assert abs(learner.cell(me)[0] - first - (island.x - start) / 28.8) <= 1.2
+
+
+class Two(Island):
+    """Both sailors have to fit in the picture, so one who stays behind holds the other back."""
+
+    def __init__(self):
+        super().__init__()
+        self.mate = Mate(self)
+
+    def sleep(self, seconds):
+        was, mate_was = (self.x, self.y), (self.mate.x, self.mate.y)
+        now = self.now
+        super().sleep(seconds)
+        self.now = now
+        if self.mate.action:
+            dx, dy = (v * 140 * seconds for v in self.mate.action.move)
+            if not self.rock(self.mate.x + dx, self.mate.y):
+                self.mate.x += dx
+            if not self.rock(self.mate.x, self.mate.y + dy):
+                self.mate.y += dy
+        if abs(self.x - self.mate.x) > 580 or abs(self.y - self.mate.y) > 300:
+            (self.x, self.y), (self.mate.x, self.mate.y) = was, mate_was
+        self.now += seconds
+
+    def grab(self, wait=None):
+        x, y = (self.x + self.mate.x) / 2, (self.y + self.mate.y) / 2
+        left, top = int(x) - 320, int(y) - 180
+        rgb = GROUND[top : top + 360, left : left + 640].copy()
+        for one, color in ((self.mate, (255, 200, 220)), (self, (60, 200, 255))):
+            u, v = int(one.x) - left, int(one.y) - top
+            rgb[max(0, v - 12) : v + 12, max(0, u - 8) : u + 8] = color
+        rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
+        return Frame(rgb, self.now)
+
+
+class Mate:
+    def __init__(self, island):
+        self.island, self.action, self.x, self.y = island, None, 860.0, 640.0
+
+    def apply(self, action):
+        self.action = action
+
+    def release_all(self):
+        self.action = None
+
+
+def test_the_other_sailor_comes_along(tmp_path):
+    world = Two()
+    learner = Learner(
+        world, Blind(), {"green": world, "blue": world.mate},
+        Lessons(tmp_path / "l.json", random.Random(1)), tmp_path / "pictures",
+        log=lambda _: None, clock=lambda: world.now, sleep=world.sleep,
+    )  # fmt: skip
+    learner.on_deck = lambda: False
+    learner.new_game()
+    learner.run(40, stop=lambda: world.x > 1480)
+    assert np.hypot(world.x - world.mate.x, world.y - world.mate.y) < 330
+    assert world.mate.x > 1000
+    assert list((tmp_path / "pictures").glob("ashore-*.jpg"))
+
+
+def test_prefers_ground_it_has_never_seen():
+    chart = Chart()
+    chart.walked = {(x, 0) for x in range(-1, 12)}
+    chart.walls = {(x, y) for x in range(-2, 11) for y in (-1, 1)}
+    near, far = (
+        chart.route((0, 0), None, (-1, 0), worth=w)[-1] for w in (None, lambda c: 4.0 * c[0])
+    )
+    assert near == (-2, 0) and far[0] >= 11
+
+
+def test_remembers_where_a_landmark_led_to_nothing(tmp_path):
+    atlas = Atlas(tmp_path / "maps.json")
+    atlas.chart("island").duds.append(("ship", (5, 5)))
+    atlas.save()
+    chart = Atlas(tmp_path / "maps.json").chart("island")
+    chart.sight("ship", (6, 5))
+    assert not chart.sights
+    chart.sight("ship", (20, 5))
+    chart.sight("pier", (6, 5))
+    assert len(chart.sights) == 2

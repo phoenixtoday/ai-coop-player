@@ -9,7 +9,7 @@ from __future__ import annotations
 import heapq
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -84,6 +84,13 @@ class Views:
         name = self.folder / f"{len(self.views):04d}.npz"
         np.savez_compressed(name, scroll=np.array(scroll), rgb=rgb)
 
+    def news(self, x: float, y: float) -> float:
+        """How far a place is from the middle of any view we have, in picture heights."""
+        return min(
+            (math.hypot(x + (s[0] - 0.5) * 16 / 9, y + s[1] - 0.5) for s, _ in self.views),
+            default=0.0,
+        )
+
     def locate(self, rgb: np.ndarray, near=None) -> tuple[float, float] | None:
         """How far the scene is scrolled here, going by the places we know."""
         height, width = rgb.shape[:2]
@@ -127,8 +134,11 @@ class MoveTracker:
             ]
         self._old = rgb
 
-    def update(self, rgb: np.ndarray) -> bool:
-        """Take a new picture. True if we moved against the scene."""
+    def update(self, rgb: np.ndarray, still: bool = False) -> bool:
+        """Take a new picture. True if we moved against the scene.
+
+        If we're standing still, what moves near us is someone else.
+        """
         old, self._old = self._old, rgb
         if old is None:
             return False
@@ -139,6 +149,8 @@ class MoveTracker:
         self.scroll[0] += dx / width
         self.scroll[1] += dy / height
         self.x, self.y = self.x + dx / width, self.y + dy / height
+        if still:
+            return False
         moved = moving(old, rgb, (dx, dy))
         r, cx, cy = int(self.REACH * height), int(self.x * width), int(self.y * height)
         x0, y0 = max(0, cx - r), max(0, cy - r)
@@ -172,6 +184,7 @@ class Sight:
     looks: int = 1
     tried: bool = False
     until: float | None = None  # when we stop trying to get there
+    seen_from: list[tuple[float, float]] = field(default_factory=list)
 
 
 class Chart:
@@ -187,29 +200,47 @@ class Chart:
         self.here_now: set[Cell] = set()  # walked in this session
         self.search: Cell | None = None  # the goal was about here, so look around it first
         self.sights: list[Sight] = []  # landmarks the model has pointed at, this session
+        for kind, cell, looks in saved.get("sights", []):
+            self.sights.append(Sight(kind, tuple(cell), looks))
+        # Where the model saw a landmark, but going there led to nothing.
+        self.duds: list[tuple[str, Cell]] = [(k, tuple(c)) for k, c in saved.get("duds", [])]
 
-    def sight(self, kind: str, cell: Cell) -> None:
+    def sight(self, kind: str, cell: Cell, seen_from: tuple[float, float] | None = None) -> None:
+        """The model pointed at something. From the same spot it makes the same mistake again, so
+        only looks from different spots count."""
+        if any(k == kind and math.dist(c, cell) <= 4 for k, c in self.duds):
+            return
         for s in self.sights:
             if s.kind == kind and math.dist(s.cell, cell) <= 3:
+                if seen_from is not None:
+                    if any(math.dist(seen_from, old) < 0.12 for old in s.seen_from):
+                        return
+                    s.seen_from.append(seen_from)
                 s.looks += 1
                 if not s.tried:
                     s.cell = cell
                 return
-        self.sights.append(Sight(kind, cell))
+        self.sights.append(Sight(kind, cell, seen_from=[seen_from] if seen_from else []))
 
     def saved(self) -> dict:
         return {
             "goal": self.goal, "seconds": self.seconds[-50:],
             "walked": sorted(self.walked), "walls": sorted(self.walls),
+            "duds": self.duds[-200:],
+            "sights": [[s.kind, s.cell, s.looks] for s in self.sights if s.looks >= 2],
         }  # fmt: skip
 
-    def route(self, start: Cell, goal: Cell | None, heading: Cell, reach: int = 60) -> list[Cell]:
-        """The way to the goal, or to the nearest unknown ground, best straight ahead."""
+    def route(
+        self, start: Cell, goal: Cell | None, heading: Cell, reach: int = 60, avoid=frozenset(),
+        worth=None,
+    ) -> list[Cell]:  # fmt: skip
+        """The way to the goal, or to unknown ground: near, straight ahead, and worth seeing."""
         frontier, came, cost = [(0.0, start)], {start: None}, {start: 0.0}
         found, best = None, math.inf
+        walls = self.walls | avoid
         while frontier:
             spent, cell = heapq.heappop(frontier)
-            if spent > cost[cell] or spent > min(best + 4, reach):
+            if spent > cost[cell] or spent > (reach if worth else min(best + 4, reach)):
                 continue
             if goal is not None:
                 if cell == goal:
@@ -223,14 +254,18 @@ class Chart:
             elif cell not in self.walked and cell != start:
                 dx, dy = cell[0] - start[0], cell[1] - start[1]
                 ahead = (dx * heading[0] + dy * heading[1]) / (math.hypot(dx, dy) or 1)
-                if spent - 2.0 * ahead < best:
-                    found, best = cell, spent - 2.0 * ahead
-                continue  # no planning through more than one unknown cell
+                score = spent - 2.0 * ahead - (worth(cell) if worth else 0.0)
+                if score < best:
+                    found, best = cell, score
+                around = ((cell[0] + i, cell[1] + j) for i in (-1, 0, 1) for j in (-1, 0, 1))
+                if not worth or not any(c in self.walked for c in around):
+                    continue  # no planning deep into the unknown, only across a gap
+                spent += 1.5
             for i in (-1, 0, 1):
                 for j in (-1, 0, 1):
                     to = (cell[0] + i, cell[1] + j)
-                    corner = {(cell[0] + i, cell[1]), (cell[0], cell[1] + j)} & self.walls
-                    if to in self.walls or (i and j and corner):
+                    corner = {(cell[0] + i, cell[1]), (cell[0], cell[1] + j)} & walls
+                    if to in walls or (i and j and corner):
                         continue
                     now = spent + math.hypot(i, j)
                     if now < cost.get(to, math.inf):
