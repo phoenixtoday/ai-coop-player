@@ -37,7 +37,7 @@ class Deck:
         self.now += seconds
 
     def grab(self, wait=None):
-        rgb = np.full((360, 640, 3), 120, np.uint8)
+        rgb = BOARDS.copy()
         rgb[250:] = self.water.randrange(80, 200)  # never still
         if self.plank:
             x, y = self.plank
@@ -50,18 +50,26 @@ class Deck:
         return Frame(rgb, self.now)
 
 
+# A deck with some texture, since scrolling is measured from it.
+BOARDS = np.random.default_rng(2).integers(100, 140, (45, 80, 3), np.uint8)
+BOARDS = BOARDS.repeat(8, 0).repeat(8, 1)
+PLATES = [Thing("plate", 0.2, 0.3), Thing("plate", 0.8, 0.3)]  # so it knows this is a deck
+
+
 class Spotter:
     looks = 1
+    frame = None
 
     def __init__(self, deck):
-        self.deck = deck
+        self.deck, self.frame = deck, deck.grab()
 
     @property
     def things(self):
         if not self.deck.plank:
             return []
         x, y = self.deck.plank
-        return [Thing("marker", x / 640, (y - 60) / 360), Thing("plank", x / 640, y / 360)]
+        self.frame = self.deck.grab()
+        return PLATES + [Thing("marker", x / 640, (y - 60) / 360), Thing("plank", x / 640, y / 360)]
 
 
 def make(tmp_path, deck):
@@ -79,7 +87,7 @@ def test_finds_itself_tries_things_and_measures_what_worked(tmp_path):
     assert deck.plank is None, "it never worked out how to pick up the plank"
     good, _ = Lessons(tmp_path / "lessons.json").counts["empty: interact plank"]
     assert good == 4 and learner.progress == 1
-    assert not any("attack" in k for k in learner.lessons.counts)
+    assert not any("attack plank" in k for k in learner.lessons.counts)
     assert "tried" in json.loads((tmp_path / "run" / "log.jsonl").read_text().splitlines()[0])
 
 

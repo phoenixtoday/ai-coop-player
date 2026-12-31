@@ -11,6 +11,7 @@ still listing what it sees.
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from dataclasses import dataclass
@@ -211,5 +212,14 @@ def point_at(model: VisionModel, picture, kinds: list[str], briefing: str) -> li
         f"{briefing}\nPoint at every one of these you can see: {', '.join(kinds)}. Give x and y of "
         "its center from 0 to 1000, across and down the picture. Leave out what you can't see."
     )
-    said = model.ask(prompt, [picture], schema, 500, long_edge=1024)
-    return [Thing(t["kind"], t["x"] / 1000, t["y"] / 1000) for t in said["things"]]
+    written = [""]
+
+    def keep(text: str) -> None:
+        written[0] = text
+
+    try:
+        said = model.ask(prompt, [picture], schema, 500, long_edge=1024, while_writing=keep)
+        things = said["things"]
+    except json.JSONDecodeError:  # it repeated itself until it was cut off: use what's whole
+        things = [json.loads(t) for t in re.findall(r'\{"kind"[^{}]*\}', written[0])]
+    return [Thing(t["kind"], t["x"] / 1000, t["y"] / 1000) for t in things]
