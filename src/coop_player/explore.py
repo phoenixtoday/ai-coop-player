@@ -76,13 +76,20 @@ class Views:
             except (OSError, ValueError, KeyError):
                 continue  # a damaged view is no loss
 
-    def add(self, rgb: np.ndarray, scroll) -> None:
+    def add(self, rgb: np.ndarray, scroll) -> tuple[float, float] | None:
+        """Keep this view if there's none close by. If we know it from elsewhere, we've lost
+        count: then where we really are is returned, as one wrong view misleads every later walk."""
         if any(math.dist(scroll, at) < self.APART for at, _ in self.views):
-            return
+            return None
+        known = self.locate(rgb)
+        if known and math.dist(known, scroll) > 0.2:
+            return known
         self.views.append((tuple(scroll), rgb.copy()))
         self.folder.mkdir(parents=True, exist_ok=True)
-        name = self.folder / f"{len(self.views):04d}.npz"
+        used = [int(f.stem) for f in self.folder.glob("*.npz") if f.stem.isdigit()]
+        name = self.folder / f"{max(used, default=0) + 1:04d}.npz"
         np.savez_compressed(name, scroll=np.array(scroll), rgb=rgb)
+        return None
 
     def news(self, x: float, y: float) -> float:
         """How far a place is from the middle of any view we have, in picture heights."""

@@ -7,10 +7,11 @@ import random
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from coop_player.capture import Frame
 from coop_player.controls import Action
-from coop_player.explore import MoveTracker
+from coop_player.explore import MoveTracker, Views
 from coop_player.games import fools_eyes
 from coop_player.games.base import Thing
 from coop_player.games.fools_eyes import (
@@ -1085,3 +1086,37 @@ def test_knows_itself_ashore_by_its_looks(tmp_path):
     learner._red = 10
     learner._see_myself(me, town)
     assert abs(me.tracker.x * 640 - 408) < 8 and abs(me.tracker.y * 360 - 112) < 8
+
+
+@pytest.mark.parametrize("tinted", [True, False])
+def test_a_ball_is_no_reason_to_leave_the_cannon_to_the_flies(tmp_path, monkeypatch, tinted):
+    learner = make(tmp_path, Deck())
+    learner._labelled = learner._aboard = True
+    monkeypatch.setattr(fools_eyes, "plain", lambda rgb: (rgb, tinted))
+    monkeypatch.setattr(learner, "_ring", lambda *_: (0.5, 0.5))
+    monkeypatch.setattr(learner, "_crab", lambda *_: None)
+    monkeypatch.setattr(learner, "_know", lambda *_: None)
+    me = learner.sailors[0]
+    me.tracker = MoveTracker(200 / 640, 170 / 360)
+    arrived = []
+    monkeypatch.setattr(
+        learner, "_man", lambda who, gun, _: arrived.append(learner.walk(who, gun, 0.05))
+    )
+    learner.shoot(me, (0.45, 170 / 360), (0.5, 0.1))
+    assert arrived == [tinted]
+    assert not learner._manning
+
+
+def test_a_view_known_from_elsewhere_is_not_saved_again(tmp_path):
+    rng = np.random.default_rng(5)
+    world = np.zeros((720, 1440, 3), np.uint8)
+    for _ in range(500):  # irregular, as a regular pattern looks alike in many places
+        y, x, high, wide = rng.integers((0, 0, 10, 10), (700, 1420, 90, 90))
+        world[y : y + high, x : x + wide] = rng.integers(0, 255, 3)
+    views = Views(tmp_path / "views")
+    assert views.add(world[0:360, 0:640], (0.0, 0.0)) is None
+    assert views.add(world[0:360, 300:940], (-300 / 640, 0.0)) is None, "it fits the first"
+    assert len(views.views) == 2
+    known = views.add(world[0:360, 40:680], (2.0, 1.5))
+    assert known and math.dist(known, (-40 / 640, 0.0)) < 0.03
+    assert len(views.views) == 2 and len(list((tmp_path / "views").glob("*.npz"))) == 2

@@ -300,6 +300,7 @@ class Learner:
         self._gunner: Sailor | None = None  # stays at a cannon, in a thread of its own
         self._refused: dict[str, float] = {}  # who couldn't use a cannon, and when
         self._fired = False
+        self._manning = False  # on the way to a cannon, where a ball is no reason to turn back
         self._red = 0  # how often the first player was seen on deck with red hair
         self._post: threading.Thread | None = None
         self._relieved = False
@@ -445,7 +446,7 @@ class Learner:
                 return False
             danger = self._labelled and self._aboard and sailor.held != "cannon"
             danger = danger and not self._reloading
-            if danger and (self._crab(frame.rgb) or self._ring(frame.rgb)):
+            if danger and (self._crab(frame.rgb) or (not self._manning and self._ring(frame.rgb))):
                 sailor.output.release_all()
                 self._broke_off = True
                 return False
@@ -572,7 +573,12 @@ class Learner:
             here = self._last_cell = self.cell(sailor)
             self._follow(sailor, frame.rgb)
             if self.placed:
-                self.views.add(frame.rgb, sailor.tracker.scroll)
+                if known := self.views.add(frame.rgb, sailor.tracker.scroll):
+                    self._halt()
+                    self.log("   lost count, but I know this place")
+                    sailor.tracker.scroll = list(known)
+                    route, self._wander, self._spot = [], None, None
+                    continue
             chart.passed(here)
             if self._wander and math.dist(here, self._wander) <= 1.5:
                 self._wander, route = None, []
@@ -1189,7 +1195,8 @@ class Learner:
                 if not self.reload(hand, *empty):
                     self._reload_after = self.clock() + 6
                 return
-        if self._labelled and (ring := self._ring()):
+        strange = target and fools_eyes.plain(self.feed.grab().rgb)[1]
+        if self._labelled and not strange and (ring := self._ring()):
             self.parry(ring)
             return
         shooter = self._shooter(target[0]) if target else None
@@ -1917,7 +1924,14 @@ class Learner:
     def shoot(self, sailor: Sailor, gun, at) -> None:
         """Use a loaded cannon, for as long as that makes sense."""
         spot = gun
-        if not (gun := self._man(sailor, gun, at)):
+        # Flies throw balls all the time, and only shooting ends that. The crab's are rarer, and
+        # sending them back is what beats it.
+        self._manning = fools_eyes.plain(self.feed.grab().rgb)[1]
+        try:
+            gun = self._man(sailor, gun, at)
+        finally:
+            self._manning = False
+        if not gun:
             self._refused[sailor.name] = self.clock()
             if sailor.tracker and sailor.held == "empty" and not self.stop():  # make room
                 self.hold(sailor, Action((0.6, 0.7 if self._upper(spot) else -0.7)), 0.4)
