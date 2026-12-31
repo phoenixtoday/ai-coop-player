@@ -13,6 +13,13 @@ SIZE = (360, 640)
 
 def crab(rgb: np.ndarray) -> tuple[float, float] | None:
     """Where the body of the big red crab is, if it has climbed onto the ship, bow and stern too."""
+    at = crab_anywhere(rgb)
+    if at is None or not (0.25 < at[0] < 0.744 and 0.178 < at[1] < 0.633):
+        return None  # it stands in the water, out of reach, and throws things
+    return at
+
+
+def crab_anywhere(rgb: np.ndarray) -> tuple[float, float] | None:
     if rgb.shape[:2] != SIZE:
         return None
     left, top, right, bottom = 135, 50, 545, 264
@@ -24,10 +31,7 @@ def crab(rgb: np.ndarray) -> tuple[float, float] | None:
     ys, xs = np.nonzero(body)
     if len(ys) < 45:
         return None
-    x, y = float(np.median(xs) + left), float(np.median(ys) + top)
-    if not (160 < x < 476 and 64 < y < 228):
-        return None  # it stands in the water, out of reach, and throws things
-    return x / 640, y / 360
+    return float((np.median(xs) + left) / 640), float((np.median(ys) + top) / 360)
 
 
 def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple[float, float]]:
@@ -166,15 +170,13 @@ def docked(rgb: np.ndarray, shift: tuple[int, int]) -> bool:
     return float(((r > 70) & (r - g > 18) & (r - b > 5)).mean()) > 0.5
 
 
-def shot(rgb: np.ndarray, to: tuple[float, float]) -> tuple[float, float] | None:
-    """The glowing thing that's flying at us: the part of it that's nearest to where it lands."""
-    p = rgb[::2, ::2].astype(np.int16)
+def ball(rgb: np.ndarray, at: tuple[float, float]) -> bool:
+    """Is the glowing ball that was thrown at us lying here? It blinks between pink and white."""
+    x, y = round(at[0] * 640), round(at[1] * 360)
+    p = rgb[max(0, y - 11) : y + 12, max(0, x - 11) : x + 12].astype(np.int16)
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
-    ys, xs = np.nonzero((r > 235) & (r - g > 35) & (r - b > 25) & (g > 90))
-    if len(ys) < 6:
-        return None
-    n = np.hypot(xs * 2 - to[0] * 640, ys * 2 - to[1] * 360).argmin()
-    return float(xs[n] * 2 / 640), float(ys[n] * 2 / 360)
+    pink = (r > 170) & (r - g > 45) & (r - b > -10)
+    return int((pink | (p.min(-1) > 235)).sum()) > 60 and int(pink.sum()) > 8
 
 
 _TURN = np.linspace(0, 2 * np.pi, 28, endpoint=False)

@@ -335,49 +335,55 @@ def test_sees_the_ring_where_something_lands():
     assert abs(x * 640 - 267) < 5 and abs(y * 360 - 163) < 5
 
 
-def test_learns_when_to_let_go(tmp_path):
-    """What is thrown lands 1.4 seconds after the ring appears, and must be hit just then."""
+def test_learns_to_bat_the_ball_back(tmp_path):
+    """It lands 1.5 s after the ring appears and lies there for 2.75 s. Only a swing that was held
+    for more than 0.7 s sends it back."""
 
     class Battle(Deck):
-        thrown, hole, sent_back, was = 0.0, False, 0, False
+        thrown, back, since = 0.0, False, None
 
         def grab(self, wait=None):
             rgb = BOARDS.copy()
             rgb[110:230, 150:490] = (203, 188, 184)
             rgb[20:30, 20:60] = rgb[20:60, 600:620] = 255
-            if self.now < self.thrown + 1.4:
+            age = self.now - self.thrown
+            if age < 1.5:
                 ring(rgb, 300, 175)
-            if self.hole:
-                rgb[168:182, 292:308] = (70, 65, 78)
+            elif age < 4.25 and not self.back:
+                rgb[166:185, 291:310] = (230, 40, 110)
             x, y = int(self.x), int(self.y)
             rgb[y - 12 : y + 12, x - 8 : x + 8] = (60, 160, 230)
             return Frame(rgb, self.now)
 
-        def release_all(self):
-            held = self.action and "fire" in self.action.buttons
-            if held and abs(self.x - 300) < 30 and 1.1 < self.now - self.thrown < 1.5:
-                self.sent_back = self.thrown
-            super().release_all()
-
-        def sleep(self, seconds):
-            super().sleep(seconds)
-            if self.now > self.thrown + 1.45 and self.sent_back != self.thrown:
-                self.hole = True
+        def apply(self, action):
+            fire = "fire" in action.buttons
+            if fire and self.since is None:
+                self.since = self.now
+            if not fire and self.since is not None:
+                held, self.since = self.now - self.since, None
+                near = abs(self.x - 300) < 45 and self.now - self.thrown > 1.5
+                self.back = self.back or (near and held > 0.7)
+            super().apply(action)
 
     battle = Battle()
     battle.plank = None
     learner = make(tmp_path, battle)
-    me = learner.sailors[0]
-    for _ in range(40):
+    learner._labelled = True
+    me, log = learner.sailors[0], []
+    learner.log = log.append
+    for _ in range(25):
+        battle.x, battle.y = 200.0, 170.0
         me.tracker = MoveTracker(battle.x / 640, battle.y / 360 - me.FEET)
         battle.sleep(1)
-        battle.thrown, battle.hole = battle.now + 0.001, False
+        battle.thrown, battle.back = battle.now + 0.001, False
         battle.sleep(0.01)
         learner.parry(learner._ring())
-    counts = {k: v for k, v in learner.lessons.counts.items() if "let go" in k}
-    good, bad = counts["let go after 1.3 s"]
-    assert good > 10 and bad == 0
-    assert max(counts, key=lambda k: counts[k][0]) == "let go after 1.3 s"
+    assert sum("BATTED" in line for line in log[-10:]) >= 9, log
+    counts = learner.lessons.counts
+    assert max(counts, key=lambda k: counts[k][0]) in (
+        "bat it back after 0.8 s",
+        "bat it back after 1.2 s",
+    )
 
 
 def test_sees_both_sailors_on_the_ship_without_moving(tmp_path):

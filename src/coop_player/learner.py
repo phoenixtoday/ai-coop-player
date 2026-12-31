@@ -74,8 +74,9 @@ BRIEFING = "This is the co-op game Ship of Fools, seen from above."
 MOST_PICTURES = 3000
 # Ways to swing at what climbs aboard: seconds pressed, seconds between. The best one is learned.
 SWINGS = {"quick": (0.08, 0.17), "steady": (0.1, 0.4), "held": (0.6, 0.15)}
-# When to let go of a held swing, in seconds after the ring on the deck appears. Learned as well.
-LET_GO = {"0.7": 0.7, "1.0": 1.0, "1.3": 1.3, "1.6": 1.6, "2.0": 2.0, "2.5": 2.5}
+# Ways to bat back what's thrown at us: how long to hold the swing before letting go.
+BATS = {"at once": 0.08, "after 0.4 s": 0.4, "after 0.8 s": 0.8, "after 1.2 s": 1.2}
+FUSE = 2.75  # seconds from when it lands to when it blows a hole in the deck
 HEAD = 0.033  # how far the middle of a sailor is below its head
 NO_WAY = "couldn't get there"
 CHANGED = 40  # this many pixels must change and stay changed for a try to count
@@ -969,14 +970,14 @@ class Learner:
         if ashore:
             self.explore(sailor)
             return
+        if self._labelled and (ring := self._ring()):
+            self.parry(ring)
+            return
         if self._crab(self.feed.grab().rgb):
             for each in self.sailors:
                 if each.tracker is None and not self.stop():
                     self.find(each)
             self.fight()
-            return
-        if self._labelled and (ring := self._ring()):
-            self.parry(ring)
             return
         if self._labelled:
             self._see_hands(sailor)
@@ -1082,6 +1083,10 @@ class Learner:
             if screen(rgb) != "game":
                 gone = screen(rgb) == "talk"
                 break
+            if self._labelled and self._ring(rgb):
+                for sailor in self.sailors:
+                    sailor.output.release_all()
+                return  # something is coming, which matters more
             at = self._crab(rgb)
             last = at or last
             if at is None:
@@ -1134,63 +1139,83 @@ class Learner:
         return ring
 
     def parry(self, ring: tuple[float, float]) -> None:
-        """Stand where it lands with the swing held back, and let go in time to send it back."""
-        ready = [s for s in self.sailors if s.at]
-        if not ready:
-            self.find(self.sailors[0])
-            return
-        sailor = min(ready, key=lambda s: math.dist(s.at, ring))
-        if sailor.held != "empty":
-            self.press(sailor, "drop")
-            sailor.held = "empty"
-        way = max(LET_GO, key=lambda w: self.lessons.guess(f"let go after {w} s"))
-        began, let_go = self._ring_began, self._ring_began + LET_GO[way]
-        there, seen = None, self.clock()
-        while not self.stop() and self.clock() < began + 4.5:
+        """Wait beside the ring for the glowing ball, then bat it back at the crab before it
+        blows up. How to swing is learned from whether the ball left early."""
+        for sailor in self.sailors:
+            if sailor.held != "empty":
+                self.press(sailor, "drop")
+                sailor.held = "empty"
+        began = shown = self.clock()
+        crab_at, landed, gone = (ring[0], 0.1), None, None
+        way, swung, used = None, 0.0, []
+        while not self.stop() and self.clock() < began + 8:
             rgb, now = self.feed.grab().rgb, self.clock()
-            if screen(rgb) != "game" or self._crab(rgb):
+            if screen(rgb) != "game":
                 break
-            if self._ring(rgb):
-                seen = now
-            for each in ready:
-                each.tracker.update(rgb, still=each is not sailor or there is not None)
+            crab_at = fools_eyes.crab_anywhere(rgb) or crab_at
+            new = self._ring(rgb)
+            if new and landed is None:
+                ring, shown = new, now
+            here = fools_eyes.ball(rgb, ring) and not new
+            if here:
+                landed, gone = landed or now, None
+            elif landed:
+                gone = gone or now
+                if now - gone > 0.35:
+                    break
+            elif now - shown > 1.5:
+                break  # it never came
+            if landed and now - landed > FUSE:
+                break
+            if landed and (way is None or now - swung > BATS[way] + 0.3):
+                way, swung = max(BATS, key=lambda w: self.lessons.guess(f"bat it back {w}")), now
+                used.append(way)
+            swinging = way is not None and now - swung < BATS[way]
+            for sailor in self.sailors:
+                if sailor.tracker:
+                    sailor.tracker.update(rgb)
             self._know(rgb)
-            x, y = sailor.at
-            dx, dy = (ring[0] - x) * 16 / 9, ring[1] - y
-            far = math.hypot(dx, dy)
-            if there is None and far < 0.05:
-                there = now
-            if now > max(let_go, (there or now) + 0.15) and there is not None:
-                break
-            glow = fools_eyes.shot(rgb, ring)
-            at = glow or (ring[0], ring[1] - 0.2)
-            ax, ay = (at[0] - x) * 16 / 9, at[1] - y
-            size = math.hypot(ax, ay) or 1.0
-            move = (0.0, 0.0) if there is not None else (dx / far, dy / far)
-            fire = frozenset({"fire"}) if there is not None else frozenset()
-            aim = (ax / size, ay / size) if fire else None
-            sailor.output.apply(Action(move, fire, aim=aim, point=at if fire else None))
+            for sailor in self.sailors:
+                sailor.output.apply(self._bat(sailor, ring, crab_at, swinging))
             self.sleep(0.03)
-        released = self.clock()
-        sailor.output.release_all()
-        while not self.stop() and self.clock() < max(seen + 0.8, released + 0.8):
-            if self._ring(self.feed.grab().rgb):
-                seen = self.clock()
-            if self.clock() > began + 6:
-                break
-            self.sleep(0.05)
-        self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
-        sailor.stuck = 1
-        holes = fools_eyes.on_deck(self.feed.grab().rgb, self._shift)["hole"]
-        hit = any(math.dist(h, ring) < 0.06 for h in holes)
-        in_time = there is not None and there < let_go
-        if in_time:
-            self.lessons.learn(f"let go after {way} s", good=2 * int(not hit), bad=int(hit))
+        for sailor in self.sailors:
+            sailor.output.release_all()
+            self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+            sailor.stuck = 1
+        self._ring_until = -math.inf
+        if landed is None:
+            self.log("BALL: it never landed")
+            return
+        lay = (gone or self.clock()) - landed
+        back = gone is not None and lay < FUSE - 0.35
+        if used and back:
+            self.lessons.learn(f"bat it back {used[-1]}", good=3)
+        elif used:
+            for each in set(used):
+                self.lessons.learn(f"bat it back {each}", bad=1)
         self.log(
-            f"PARRY ({way} s) by {sailor.name}: "
-            f"{'in place' if in_time else 'too late'}, ring gone {seen - began:.1f} s after it "
-            f"came, {'it broke the deck' if hit else 'no hole'}"
+            f"BALL ({', '.join(used)}): it lay there for {lay:.1f} s, "
+            f"{'BATTED BACK' if back else 'then it blew up'}"
         )
+
+    def _bat(self, sailor: Sailor, ring, crab_at, swinging: bool) -> Action:
+        """One tick: stand so that the ball is between us and the crab, and swing that way."""
+        if sailor.tracker is None:
+            return IDLE
+        ax, ay = (crab_at[0] - ring[0]) * 16 / 9, crab_at[1] - ring[1]
+        size = math.hypot(ax, ay) or 1.0
+        ax, ay = ax / size, ay / size
+        side = 0.02 if sailor is self.sailors[0] else -0.02  # not on each other's feet
+        x = ring[0] + (-ax * 0.055 - ay * side) * 9 / 16
+        y = min(max(ring[1] - ay * 0.055 + ax * side, 0.37), 0.575)  # on the deck
+        dx, dy = (x - sailor.at[0]) * 16 / 9, y - sailor.at[1]
+        far = math.hypot(dx, dy)
+        move = (0.0, 0.0) if far < 0.02 else (dx / far, dy / far)
+        near = math.hypot((ring[0] - sailor.at[0]) * 16 / 9, ring[1] - sailor.at[1]) < 0.12
+        if not near:
+            return Action(move)
+        fire = frozenset({"fire"}) if swinging else frozenset()
+        return Action((0.0, 0.0) if swinging else move, fire, aim=(ax, ay), point=crab_at)
 
     def _crab(self, rgb: np.ndarray) -> tuple[float, float] | None:
         at = None if self._docked else crab(rgb)  # they come at sea; the pier is red as well
@@ -1313,7 +1338,7 @@ class Learner:
                 picture.unlink()
             folder.rmdir()
         film, n, last, began = self.folder / "film", 0, None, self.clock()
-        while not self.stop() and n < 3000:
+        while not self.stop() and n < 5000:
             time.sleep(0.11)
             if not self._aboard or self._docked:
                 continue
