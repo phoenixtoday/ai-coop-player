@@ -286,7 +286,7 @@ class Learner:
         self._sailing = False  # since the last ship we lost
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
-        self._reload_after = -math.inf
+        self._reload_after = self._swat_after = -math.inf
         self._caught: list[tuple] = []  # what the last looks said about something to harpoon
         self._caught_look = 0
         self._harpoon_after = -math.inf
@@ -1094,7 +1094,7 @@ class Learner:
             self.explore(sailor)
             return
         if self._labelled and sailor.held == "cannon":  # it's lost if it isn't on a stand
-            crab_at = fools_eyes.crab_anywhere(self.feed.grab().rgb)
+            crab_at = self._enemy(self.feed.grab().rgb)
             self.place_cannon(sailor, crab_at or sailor.at)
             return
         target = self._target() if self._labelled and not self._gunner else None
@@ -1108,6 +1108,15 @@ class Learner:
         if self._labelled and (ring := self._ring()):
             self.parry(ring)
             return
+        if target and self.sailors[0].tracker and fools_eyes.spiders(self.feed.grab().rgb):
+            self.shoot(self.sailors[0], *target)  # there the other one can see to the rest alone
+            self._broke_off = False
+            return
+        if fools_eyes.frogs(self.feed.grab().rgb) and any(s.tracker for s in self.crew):
+            if self.clock() > self._swat_after:
+                self.swat()
+                self._swat_after = self.clock() + 1.5  # there may be holes to mend as well
+                return
         if self._crab(self.feed.grab().rgb):
             for each in self.sailors:
                 if each.tracker is None and not self.stop():
@@ -1211,6 +1220,69 @@ class Learner:
         elif idea.command == "interact" and idea.thing in CARRIED:
             sailor.held = idea.thing
         sailor.took = self.clock()
+
+    def _enemy(self, rgb: np.ndarray, gun=None) -> tuple[float, float] | None:
+        """Something big to shoot at, on this cannon's side if there is any."""
+        if self._docked:
+            return None
+        if at := fools_eyes.crab_anywhere(rgb):
+            return at
+        seen = fools_eyes.spiders(rgb)
+        if gun:
+            seen.sort(key=lambda at: (at[1] < 0.49) != (gun[1] < 0.49))
+        return seen[0] if seen else None
+
+    def swat(self, seconds: float = 4.0) -> None:
+        """Whoever is free hits the small beasts on deck, each the nearest one."""
+        crew = [s for s in self.crew if s.tracker]
+        for sailor in crew:
+            if sailor.held != "empty":
+                self.press(sailor, "drop")
+                sailor.held = "empty"
+        down, pause = SWINGS["quick"]
+        start = seen = self.clock()
+        first = most = len(fools_eyes.frogs(self.feed.grab().rgb))
+        left = first
+        while self.clock() < start + seconds and not self.stop():
+            rgb, now = self.feed.grab().rgb, self.clock()
+            if not self._playing(rgb) or self._ring(rgb):
+                break
+            small = fools_eyes.frogs(rgb)
+            if small:
+                seen, left = now, len(small)
+                most = max(most, left)
+            elif now > seen + 0.5:
+                left = 0
+                break
+            for sailor in crew:
+                sailor.tracker.update(rgb)
+            self._know(rgb)
+            swinging = (now - start) % (down + pause) < down
+            for sailor in crew:
+                x, y = sailor.at
+                far = [(math.hypot((a - x) * 16 / 9, b - y), a, b) for a, b in small]
+                if not far:
+                    sailor.output.apply(IDLE)
+                    continue
+                size, a, b = min(far)
+                way = ((a - x) * 16 / 9 / (size or 1), (b - y) / (size or 1))
+                hit = size < 0.13 and swinging
+                sailor.output.apply(
+                    Action(
+                        way if size > 0.05 else (0.0, 0.0),
+                        frozenset({"fire"}) if hit else frozenset(),
+                        aim=way if hit else None,
+                        point=(a, b),
+                    )
+                )
+            self.sleep(0.04)
+        for sailor in crew:
+            sailor.output.release_all()
+            self.hold(sailor, Action(point=(0.5, 0.03)), 0.05)
+            sailor.stuck = 1
+        self.log(
+            f"FROGS: {first} at first, {most} at most, {left} after {self.clock() - start:.1f} s"
+        )
 
     def fight(self, seconds: float = 12.0) -> None:
         """Both go to the crab and swing until it's gone. Which way to swing is learned."""
@@ -1459,17 +1531,19 @@ class Learner:
             return None
         rgb = self.feed.grab().rgb
         self._quick(rgb)  # which notes whether there's a cannon
-        now, at = self.clock(), fools_eyes.crab_anywhere(rgb)
+        guns = fools_eyes.stands(rgb, self._shift)["cannon"]
+        guns = [g for g in guns if fools_eyes.loaded(rgb, g, self._shift)]
+        now, at = self.clock(), self._enemy(rgb, guns[0] if len(guns) == 1 else None)
         if at:
             self._foe, self._foe_seen = at, now
         elif now < self._foe_seen + 8:
             at = self._foe  # it dives all the time, and comes up again
         if at and 0.31 < at[1] < 0.66:
             return None  # it's on the ship
-        guns = fools_eyes.stands(rgb, self._shift)["cannon"] if at else []
-        guns = [gun for gun in guns if fools_eyes.loaded(rgb, gun, self._shift)]
+        if not at or not guns:
+            return None
         # One that points the right way, if there is one.
-        return (min(guns, key=lambda g: (g[1] < 0.49) != (at[1] < 0.49)), at) if guns else None
+        return min(guns, key=lambda g: (g[1] < 0.49) != (at[1] < 0.49)), at
 
     def _gun_at(self, spot: tuple[float, float]) -> bool:
         """Is there a cannon on this stand? Asks a few pictures, as things pass in front of it."""
@@ -1720,7 +1794,7 @@ class Learner:
                 return hits, "the crab came aboard"
             if before is not None and now > hit_at + 0.5 and fools_eyes.struck(rgb, before):
                 hits, hit_at = hits + 1, now
-            if new := fools_eyes.crab_anywhere(rgb):
+            if new := self._enemy(rgb, gun):
                 at, seen, before = new, now, rgb
                 self._foe, self._foe_seen = new, now
             if fools_eyes.loaded(rgb, gun, self._shift):

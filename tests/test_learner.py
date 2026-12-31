@@ -689,7 +689,8 @@ class Harpooned(Deck):
             self.there = False
 
 
-def test_undoes_the_light_of_strange_waters():
+def test_undoes_the_light_of_strange_waters(monkeypatch):
+    monkeypatch.setattr(fools_eyes, "_known_deck", None)
     sea = np.full((360, 640, 3), (60, 60, 20), np.uint8)
     sea[130:205, 195:440] = (149, 169, 100)  # the deck, which is pale gray in plain light
     assert ship_shift(sea) is None, "without the round plates it could be anything"
@@ -704,6 +705,18 @@ def test_undoes_the_light_of_strange_waters():
     sea[140:156, 295:313] = (127, 198, 95)
     assert abs(sailors(sea)["green"][0] * 640 - 304) < 5
     assert on_deck(sea)["plank"] == on_deck(sea)["hole"] == []
+
+    # What lives there: a frog on the deck and a big spider with a water lily on its back.
+    assert fools_eyes.frogs(sea) == fools_eyes.spiders(sea) == []
+    sea = sea.copy()
+    light = np.array((149, 169, 100)) / (190, 181, 182)
+    sea[165:175, 345:361] = np.array((155, 122, 72)) * light
+    sea[60:76, 300:318] = np.array((150, 126, 152)) * light
+    sea[76:100, 294:324] = np.array((108, 104, 62)) * light
+    ((x, y),) = fools_eyes.frogs(sea)
+    assert abs(x * 640 - 353) < 6 and abs(y * 360 - 170) < 6
+    ((x, y),) = fools_eyes.spiders(sea)
+    assert abs(x * 640 - 309) < 8 and abs(y * 360 - 105) < 10
 
 
 def test_knows_the_sea_map():

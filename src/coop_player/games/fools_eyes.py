@@ -29,6 +29,42 @@ def _glow(rgb: np.ndarray) -> np.ndarray:
     return out
 
 
+def spiders(rgb: np.ndarray) -> list[tuple[float, float]]:
+    """The heads of the big spiders in the green waters. They go by the water lily on their back,
+    lilac above its leaves, which shows from all sides."""
+    picture, strange = plain(rgb)
+    if not strange:
+        return []
+    left, top = 100, 16
+    p = picture[top:330, left:600].astype(np.int16)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    lily = (r - g > 12) & (r - g < 45) & (b - g > 1) & (b - g < 50) & (abs(r - b) < 30)
+    lily &= (r > 85) & (r < 200)
+    leaves = _share((r - b > 30) & (abs(r - g) < 22) & (r > 60) & (r < 150), 13, 21)
+    below = np.zeros_like(leaves)
+    below[:-20] = leaves[20:]
+    share = np.where(below > 0.25, _share(lily, 13, 15), 0)
+    return [((x + left) / 640, (y + top + 38) / 360) for x, y in _spots(share, 0.5, 40, 3)]
+
+
+def frogs(rgb: np.ndarray) -> list[tuple[float, float]]:
+    """The brown frogs that hop about on the deck in the green waters."""
+    picture, strange = plain(rgb)
+    if not strange:
+        return []
+    left, top = 160, 130
+    p = picture[top:206, left:460].astype(np.int16)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    brown = (r > 105) & (r < 215) & (r - g > 18) & (g - b > 18) & (r - b > 50)
+    spots = [(x + left, y + top) for x, y in _spots(_share(brown, 7, 13), 0.5, 14, 6)]
+    # Not the railing above the main deck, nor what grows on the outside of the bow.
+    return [
+        (x / 640, y / 360)
+        for x, y in spots
+        if x > 172 and (y > 147 or not 235 < x < 400) and (x < 400 or y < 192 - (x - 400) / 4)
+    ]
+
+
 def crab_anywhere(rgb: np.ndarray) -> tuple[float, float] | None:
     if rgb.shape[:2] != SIZE:
         return None
@@ -104,6 +140,7 @@ WIDE = (120, 100)  # the same, if we know we're aboard but someone is still on t
 
 DECK_COLOR = np.array((190.0, 181.0, 182.0))  # in plain light
 _last_light: tuple = (None, None)
+_known_deck: np.ndarray | None = None  # its color in the strange light we're in
 
 
 def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
@@ -117,7 +154,11 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
         cuts = [rgb[y - 4 : y + 5, x - 4 : x + 5].reshape(-1, 3) for x, y in spots]
         return np.median(np.stack(cuts), axis=1)
 
+    global _known_deck
     deck = at(DECK)
+    # A deck full of holes and beasts is hard to recognize, but its color stays the same.
+    if _known_deck is not None and (np.abs(deck - _known_deck).max(1) < 20).sum() >= 2:
+        return DECK_COLOR / _known_deck
     color = np.median(deck, axis=0)
     if color.max() < 90 or (np.abs(deck - color).max(1) < 24).sum() < 4:
         return None
@@ -126,6 +167,7 @@ def _strange_light(rgb: np.ndarray) -> np.ndarray | None:
     gain = DECK_COLOR / np.maximum(color, 1)
     if darker < 2 or apart < 4 or np.ptp(gain) < 0.25:
         return None
+    _known_deck = np.maximum(color, 1)
     return gain
 
 
