@@ -16,6 +16,7 @@ import numpy as np
 from .fools_eyes import SIZE
 
 BAR, HIGH = 16, 7  # the part of the word that's always covered by its bar, in pixels
+SHORT = 8  # the same for "Use", the shortest word
 
 
 class Label(NamedTuple):
@@ -36,7 +37,7 @@ def _windows(mask: np.ndarray, high: int, wide: int) -> np.ndarray:
 
 def _bar(side: np.ndarray) -> float:
     """How much like a label's beige bar with a dark word on it. 0 if it isn't one."""
-    if side.shape != (HIGH, BAR + 2, 3):
+    if side.shape[0] != HIGH or side.shape[1] not in (BAR + 2, SHORT + 2):
         return 0.0
     r, g, b = np.median(side.reshape(-1, 3), 0)
     if r < 170 or r - b < 9 or not 2 <= r - g <= 30 or side[..., 0].std() < 10:
@@ -62,6 +63,7 @@ def labels(rgb: np.ndarray, near: tuple[float, float], reach: int = 60) -> list[
             break
         key[max(0, y - 9) : y + 10, max(0, x - 12) : x + 13] = 0
         right = _bar(p[y : y + HIGH, x + 9 : x + 11 + BAR])
+        right = right or _bar(p[y : y + HIGH, x + 9 : x + 11 + SHORT])
         left = _bar(p[y : y + HIGH, max(0, x - BAR - 4) : max(0, x - 2)])
         if not right and not left:
             continue

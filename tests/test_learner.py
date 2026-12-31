@@ -586,3 +586,22 @@ def test_a_plank_belongs_to_the_nearer_sailor(tmp_path):
     learner._lay = []
     learner._see_hands(near)
     assert near.held == "plank"
+
+
+def test_reads_the_short_label_at_a_cannon():
+    deck = np.full((360, 640, 3), (120, 195, 205), np.uint8)
+    deck[126:135, 366:375] = (245, 243, 215)
+    deck[125:136, 375:388] = (208, 191, 176)
+    deck[128:133, 377:387:4] = (120, 105, 95)
+    assert [f.command for f in labels(deck, (0.56, 0.37))] == ["interact"]
+
+
+def test_the_glow_of_a_damaged_ship_is_nobody():
+    deck = np.full((360, 640, 3), (120, 195, 205), np.uint8)
+    deck[205:235, 240:460] = (60, 45, 70)
+    deck[205:235, 240:460:6] = (240, 50, 110)
+    deck[206:226, 300:330] = (140, 100, 140)
+    assert "green" not in sailors(deck)
+    deck[110:130, 350:372] = (148, 120, 162)
+    x, y = sailors(deck)["green"]
+    assert abs(x * 640 - 361) < 8 and abs(y * 360 - 120) < 8

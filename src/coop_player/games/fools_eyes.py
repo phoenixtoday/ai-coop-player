@@ -19,6 +19,16 @@ def crab(rgb: np.ndarray) -> tuple[float, float] | None:
     return at
 
 
+def _glow(rgb: np.ndarray) -> np.ndarray:
+    """The side of the ship, if it has the glowing marks of damage. They look like a crab, or like
+    a sailor's purple hood."""
+    out = np.zeros(rgb.shape[:2], bool)
+    side = (slice(203, 242), slice(215, 480))
+    r, g, b = (rgb[side][..., c].astype(np.int16) for c in range(3))
+    out[side] = ((r > 170) & (g < 110) & (r - g > 90) & (r - b > 40)).sum() > 100
+    return out
+
+
 def crab_anywhere(rgb: np.ndarray) -> tuple[float, float] | None:
     if rgb.shape[:2] != SIZE:
         return None
@@ -27,10 +37,7 @@ def crab_anywhere(rgb: np.ndarray) -> tuple[float, float] | None:
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
     # Wood has less blue than green in it.
     red = (r > 60) & (r < 170) & (r - g > 14) & (r - b > 1) & (b >= g - 3) & (g < 118)
-    hull = (slice(200 - top, 242 - top), slice(215 - left, 480 - left))
-    glow = (r[hull] > 170) & (g[hull] < 110) & (r[hull] - g[hull] > 90) & (r[hull] - b[hull] > 40)
-    if glow.sum() > 100:  # a damaged ship has glowing marks on its side
-        red[hull] = False
+    red[_glow(rgb)[top:bottom, left:right]] = False
     body = red & (_share(red, 17, 21) > 0.42)
     ys, xs = np.nonzero(body)
     if len(ys) < 45:
@@ -52,12 +59,13 @@ def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple
         mask[y0:y1, x0:x1] = False
 
     # From behind, the fish is purple.
-    fish = ((g > r + 18) & (g > b + 22) & (g > 125)) | ((r > g + 22) & (b > g + 28) & (r > 85))
+    fish = ((g > r + 18) & (g > b + 22) & (g > 125)) | ((r > g + 14) & (b > g + 26) & (r > 85))
     face = (r > 195) & (r < 238) & (g > 236) & (b > 228) & (g > r + 14)
     redder, bluer = g - r, b - g  # the water is much less red than hair
     hair = (redder > 20) & (redder < 48) & (bluer > 10) & (bluer < 34) & (g > 125) & (b < 225)
     for x, y in STANDS:  # their tops have the color of hair
         blank(hair, x - 12, y - 22, x + 13, y + 14)
+    fish[_glow(rgb)[top : top + p.shape[0], left : left + p.shape[1]]] = False
     for mask in (fish, face, hair):
         blank(mask, 166, 96, 200, 128)  # Clarity glows
     out = {}
