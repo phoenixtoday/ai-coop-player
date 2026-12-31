@@ -1209,12 +1209,25 @@ class Learner:
 
     def _wake(self, n: int) -> None:
         """The game stands still until someone does what it has just taught, such as a roll. So
-        go through the buttons, for each sailor. None of them opens a menu."""
-        sailor = self.sailors[n % len(self.sailors)]
-        button = ("roll", "fire", "drop", "interact")[n // len(self.sailors) % 4]
-        self.log(f"the game waits for something: {sailor.name} tries {button}")
-        self.hold(sailor, Action((1.0, 0.0), frozenset({button})), 0.25)
-        sailor.output.release_all()
+        go through the buttons, for one sailor, the other and both together. Failing that, open
+        and close the pause menu, which gives a stuck game a push."""
+        ways = [(b, m) for m in ((0.0, 0.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0))
+                for b in ("roll", "fire", "drop", "interact")]  # fmt: skip
+        ways = [w for w in ways if w[0] == "roll" or w[1] == (0.0, 0.0)] + [("start", (0.0, 0.0))]
+        button, move = ways[n // 3 % len(ways)]
+        crews = [self.sailors[:1], self.sailors[-1:], self.sailors]
+        crew = self.sailors[-1:] if button == "start" else crews[n % 3]
+        if button == "start" and n % 3 == 2:
+            return  # an even number of presses, so that the menu is closed again
+        self.log(f"the game waits: {' and '.join(s.name for s in crew)}: {button}, going {move}")
+        for buttons, long in ((frozenset(), 0.2), (frozenset({button}), 0.4)):
+            end = self.clock() + long
+            while self.clock() < end and not self.stop():
+                for sailor in crew:
+                    sailor.output.apply(Action(move, buttons, point=(0.4, 0.5)))
+                self.sleep(0.04)
+        for sailor in crew:
+            sailor.output.release_all()
 
     def _heard_before(self, rgb: np.ndarray) -> bool:
         """The same first line again isn't progress, or it would talk to one person forever."""
@@ -1949,7 +1962,7 @@ class Learner:
         film, n, last, began = self.folder / "film", 0, None, self.clock()
         while not self.stop() and n < 5000:
             time.sleep(0.11)
-            if self._where != "map" and (not self._aboard or self._docked):
+            if self._where not in ("map", "talk") and (not self._aboard or self._docked):
                 continue
             try:
                 frame = self.feed.grab()

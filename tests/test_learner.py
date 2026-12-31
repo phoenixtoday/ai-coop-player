@@ -781,3 +781,22 @@ def test_finds_the_button_a_paused_game_waits_for(tmp_path):
         if screen(game.grab().rgb) == "talk":
             learner.turn(learner.sailors[0])
     assert game.learned
+
+
+def test_resumes_a_paused_game_and_nothing_else():
+    pressed = []
+
+    class Pad:
+        def apply(self, action):
+            pressed.append(action)
+
+    rgb = np.zeros((360, 640, 3), np.uint8)
+    rgb[26:29, 0:96] = 255
+    assert screen(rgb) == "pause"
+    way = WayIn({"green": Pad(), "blue": Pad()}, lambda: Frame(rgb, 0.0), lambda _: None, print)
+    way.step("pause")
+    assert not any(a.buttons for a in pressed), "Resume isn't chosen, so press nothing"
+    assert pressed[0].move == (0.0, -1.0)
+    rgb[[246, 258], 292:350] = 255
+    way.step("pause")
+    assert "interact" in pressed[-2].buttons

@@ -13,7 +13,12 @@ from ..controls import IDLE, Action, press
 
 SIZE = (360, 640)
 MENU_ROWS = {"play": 173, "join_friend": 191, "options": 210, "credits": 228, "exit": 246}
-TITLES = {"play": (74, 90), "options": (100, 114), "join": (148, 164)}  # where its frame ends
+TITLES = {
+    "play": (74, 90),
+    "pause": (93, 99),
+    "options": (100, 114),
+    "join": (148, 164),
+}  # where its frame ends
 
 
 def talking(rgb: np.ndarray) -> bool:
@@ -43,6 +48,12 @@ def sea_map(rgb: np.ndarray) -> bool:
     return bool(pink.sum() > 70 and teal.sum() > 70 and rgb[320:350, 200:440].max() < 90)
 
 
+def resuming(rgb: np.ndarray) -> bool:
+    """On the pause screen: is Resume chosen, rather than Give Up or Return to Menu?"""
+    lines = rgb[[246, 258], 294:348].min(-1) > 130
+    return bool(lines.mean(1).min() > 0.8)
+
+
 def menu_row(rgb: np.ndarray) -> str | None:
     """The main menu's chosen line. Its frame fades in and out, so ask about several pictures."""
     ends = {
@@ -56,7 +67,7 @@ def menu_row(rgb: np.ndarray) -> str | None:
 
 
 def screen(rgb: np.ndarray) -> str:
-    """game, talk, map, main, play, options, join, summary or unknown."""
+    """game, talk, map, pause, main, play, options, join, summary or unknown."""
     if rgb.shape[:2] != SIZE:
         return "unknown"
     if sea_map(rgb):
@@ -145,6 +156,13 @@ class WayIn:
             elif local > 5:
                 self.log("choosing a local game")
                 self._tap("green", press("interact"))
+        elif where == "pause":
+            chosen = False
+            for _ in range(8):  # the frame comes and goes
+                chosen = chosen or resuming(self.grab().rgb)
+                self.sleep(0.1)
+            self.log("the game is paused: " + ("going on" if chosen else "looking for Resume"))
+            self._tap("green", press("interact") if chosen else Action((0.0, -1.0)))
         elif where == "map":  # a neighbor of where we are is chosen already
             self._choose()
         elif where == "summary":  # Continue. Escape would leave for the menu

@@ -1,6 +1,6 @@
 {
   "checked": false,
-  "note": "The keyboard lines were read from Options > Controls on December 30, 2026, but Drop / Exit may be G, not Q. The gamepad lines are players' reports. Set checked to true once all are compared.",
+  "note": "The keyboard lines were read from Options > Controls on December 30, 2026, and the sea map confirms that Q is Drop / Exit. The gamepad lines were read from the pause menu on December 31, 2026; rolling and harpooning are on a shoulder button, probably both triggers. Set checked to true once all are compared.",
   "aim_stick": "left",
   "keyboard": {
     "left": "a",
@@ -17,9 +17,9 @@
   "gamepad": {
     "interact": "A",
     "drop": "B",
-    "leave": "A",
+    "leave": "B",
     "carry_cannon": "Y",
-    "roll": "RB",
+    "roll": "RT",
     "fire": "X",
     "start": "START"
   }
