@@ -8,6 +8,7 @@ import numpy as np
 from coop_player.capture import Frame
 from coop_player.games.base import Thing
 from coop_player.games.fools_eyes import crab
+from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
 
@@ -270,3 +271,38 @@ def test_leaves_a_red_thing_alone_that_never_does_anything(tmp_path):
     learner.fight()
     assert learner._crab(dock.grab().rgb) is None
     assert not any("fight" in key for key in learner.lessons.counts)
+
+
+def label(rgb, x, y, side):
+    """The key's symbol, with a beige bar and a dark word on one side of it."""
+    rgb[y - 4 : y + 5, x - 4 : x + 5] = (245, 243, 215)
+    start = x + 5 if side == "right" else x - 31
+    rgb[y - 5 : y + 6, start : start + 27] = (208, 191, 176)
+    rgb[y - 2 : y + 3, start + 4 : start + 22 : 4] = (120, 105, 95)
+
+
+def test_reads_which_button_a_label_is_for():
+    deck = np.full((360, 640, 3), (214, 197, 193), np.uint8)
+    assert labels(deck, (0.5, 0.5)) == []
+    label(deck, 330, 185, "right")
+    assert [f.command for f in labels(deck, (0.5, 0.5))] == ["interact"]
+    label(deck, 312, 160, "left")
+    assert {f.command for f in labels(deck, (0.5, 0.5))} == {"interact", "pick_up"}
+    assert labels(deck, (0.8, 0.5)) == []
+
+
+def test_presses_what_the_label_says_and_learns_where_there_is_none(tmp_path):
+    class Labelled(Deck):
+        def grab(self, wait=None):
+            frame = super().grab()
+            if self.plank and abs(self.x - self.plank[0]) < 30:
+                label(frame.rgb, int(self.x) + 22, int(self.y), "right")
+            return frame
+
+    deck = Labelled()
+    learner = make(tmp_path, deck)
+    learner._labelled = True
+    learner.run(90)
+    assert deck.plank is None
+    assert any("use plank" in key for key in learner.lessons.counts)
+    assert not any("pick_up" in key for key in learner.lessons.counts)

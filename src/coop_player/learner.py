@@ -31,6 +31,7 @@ from .explore import CELL, Atlas, Chart, MoveTracker, Sight, Views, moving, scro
 from .feed import FeedStalled
 from .games.base import Thing
 from .games.fools_eyes import crab, health, ship_shift
+from .games.fools_labels import labels
 from .games.fools_screens import WayIn, screen
 from .vision import _blur
 
@@ -165,6 +166,7 @@ class Try:
     key: str
     t: float = 0.0
     result: str = ""
+    long: bool = False  # keep the button down for a while
 
 
 class Sailor:
@@ -238,6 +240,7 @@ class Learner:
         self._wander: tuple[int, int] | None = None  # where to go to get out of a circle
         self._scenery: list[tuple[float, float]] = []  # red things that turned out not to be crabs
         self._mapped = 0
+        self._labelled = False
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
         self._marker_look: np.ndarray | None = None
@@ -695,15 +698,33 @@ class Learner:
         out = []
         for t in things:
             # Swinging at the deck looks like a result, because the sailor itself moves.
+            if self._labelled and t.kind != "enemy":
+                key = f"{sailor.held}: use {t.kind}"
+                out.append(Try("use", t.kind, (t.x, t.y), key))
+                out.append(Try("use", t.kind, (t.x, t.y), key + ", holding on", long=True))
+                continue
             can = {"enemy": ("attack",), "goal": ("interact", "attack")}
             for command in can.get(t.kind, ("interact", "pick_up")):
                 key = f"{sailor.held}: {command} {t.kind}"
                 out.append(Try(command, t.kind, (t.x, t.y), key))
         spot = (self.lessons.rng.uniform(0.27, 0.75), self.lessons.rng.uniform(0.38, 0.55))
-        out.append(Try("interact", "floor", spot, f"{sailor.held}: interact floor"))
+        if not self._labelled or not out:
+            out.append(Try("interact", "floor", spot, f"{sailor.held}: interact floor"))
         if sailor.held != "empty":
             out.append(Try("drop", "it", spot, f"{sailor.held}: drop it"))
         return out
+
+    def _read_label(self, sailor: Sailor, idea: Try) -> bool:
+        """The game says beside us which button does something here. False if it says nothing."""
+        for _ in range(5):  # it fades in
+            found = labels(self.feed.grab().rgb, (sailor.at[0], sailor.at[1] - 0.06))
+            if found:
+                idea.command = found[0].command
+                if idea.command == "pick_up":
+                    sailor.held = "empty"  # or it wouldn't offer that
+                return True
+            self.sleep(0.1)
+        return False
 
     def seen(self) -> list[Thing]:
         """What the model found, moved along with the scrolling since then."""
@@ -722,6 +743,7 @@ class Learner:
         now = self.feed.grab().rgb
         shift = ship_shift(now)
         if shift is not None:
+            self._labelled = True  # this is the real game, which says what can be done
             self._deck, self._docked = now, max(map(abs, shift)) > 12
             return True
         shift = None if self._deck is None else scrolled(self._deck, now)
@@ -755,7 +777,8 @@ class Learner:
                 old.result == NO_WAY and math.dist(old.at, idea.at) < 0.06 for old in sailor.recent
             )
             # What the marker points at may need something brought to it.
-            bring = sailor.held == "empty" and idea.command == "pick_up" and idea.thing in CARRIED
+            fetch = idea.command in ("pick_up", "use")
+            bring = sailor.held == "empty" and fetch and idea.thing in CARRIED
             push = (3.0 if sailor.held != "empty" else 1.5) if goal else 2.0 if bring else 1.0
             return self.lessons.guess(idea.key) * 0.5**again * 0.3**walls * push
 
@@ -788,6 +811,8 @@ class Learner:
                 self.sleep(2.5)  # let the first line be written out
                 if self._heard_before(self.feed.grab().rgb):
                     self.log("a conversation we've had before")
+                    if self.tries and self.clock() - self.tries[-1].t < 10:
+                        self.lessons.learn(self.tries[-1].key, bad=2)  # chatting leads nowhere
                 else:
                     self.moved_on("a new conversation started")
             self.press(sailor, "interact")
@@ -828,7 +853,10 @@ class Learner:
             reached = self.walk(sailor, idea.at, close)
         if self.stop():
             return
-        if reached:
+        if reached and idea.command == "use" and not self._read_label(sailor, idea):
+            idea.result = "nothing to do there"
+            self.lessons.learn(idea.key, bad=1)
+        elif reached:
             here = idea.at if idea.command == "attack" else sailor.at
             # A thing that can be taken or mended is judged on its own few pixels.
             exact = idea.command != "attack" and idea.thing in EXACT and sailor.held == "empty"
@@ -841,7 +869,12 @@ class Learner:
                 dx, dy = idea.at[0] - sailor.at[0], idea.at[1] - sailor.at[1]
                 size = math.hypot(dx, dy) or 1.0
                 aim = (dx / size, dy / size)
-            self.press(sailor, idea.command, aim, idea.at if aim else None)
+            if idea.long:
+                act = Action(buttons=frozenset({BUTTONS[idea.command]}))
+                self.hold(sailor, act, 1.5)
+                sailor.output.release_all()
+            else:
+                self.press(sailor, idea.command, aim, idea.at if aim else None)
             self.sleep(0.6)
             after = self.window(where, r=r)
             # What changes without us, such as water, doesn't count.
