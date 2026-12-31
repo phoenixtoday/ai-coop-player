@@ -1120,3 +1120,13 @@ def test_a_view_known_from_elsewhere_is_not_saved_again(tmp_path):
     known = views.add(world[0:360, 40:680], (2.0, 1.5))
     assert known and math.dist(known, (-40 / 640, 0.0)) < 0.03
     assert len(views.views) == 2 and len(list((tmp_path / "views").glob("*.npz"))) == 2
+
+
+def test_the_red_edge_of_a_damaged_ship_is_still_the_game():
+    dim = np.full((360, 640, 3), (60, 70, 20), np.uint8)
+    dim[20:25, 600:606] = 250  # a bit of the purse, and the ship's mark is gone
+    assert screen(dim) == "unknown"
+    dim[:, :12] = dim[:, -12:] = dim[-12:] = (150, 25, 80)
+    assert screen(dim) == "game"
+    dim[20:25, 600:606] = 60
+    assert screen(dim) != "game", "nothing left of the marks, so it's over"

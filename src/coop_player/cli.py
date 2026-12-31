@@ -467,9 +467,10 @@ def cmd_learn(args) -> int:
         PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
         print(f"Playing. To stop: `coop-player stop`. Notes go to {folder}", flush=True)
         spotter = Spotter(feed, _model(args, timeout=20))
+        began = time.monotonic()  # so that the log fits the names of the film's pictures
         learner = Learner(
             feed, spotter, {"green": green, "blue": blue}, lessons, folder,
-            log=lambda line: print(line, flush=True),
+            log=lambda line: print(f"{time.monotonic() - began:7.1f} {line}", flush=True),
         )  # fmt: skip
         try:
             learner.run(args.seconds, stop.is_set)

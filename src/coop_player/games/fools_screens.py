@@ -91,6 +91,14 @@ def menu_row(rgb: np.ndarray) -> str | None:
     return best if ends[best] >= 8 and others <= 3 else None
 
 
+def _sinking(rgb: np.ndarray) -> bool:
+    """A badly damaged ship puts a red edge around the picture, which hides the marks at times."""
+    sides = (rgb[40:320, :6], rgb[40:320, -6:], rgb[-6:, 40:600])
+    p = np.concatenate([s.reshape(-1, 3) for s in sides]).astype(np.int16)
+    red = (p[:, 0] > 90) & (p[:, 0] - p[:, 1] > 70) & (p[:, 0] > p[:, 2] + 25)
+    return float(red.mean()) > 0.6
+
+
 def screen(rgb: np.ndarray) -> str:
     """game, talk, question, map, pause, main, play, options, join, summary or unknown."""
     if rgb.shape[:2] != SIZE:
@@ -105,6 +113,8 @@ def screen(rgb: np.ndarray) -> str:
     ship, purse = _white(rgb[18:34, 18:34]).sum(), _white(rgb[18:66, 596:624]).sum()
     # A sinking ship makes the picture pulse red, which dims both.
     if ship >= 12 and purse > 60:
+        return "game"
+    if purse > 14 and _sinking(rgb):
         return "game"
     if purse > 10:  # no menu has one, so it's the game, fading in or out
         return "unknown"
