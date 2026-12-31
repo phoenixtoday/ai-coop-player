@@ -48,17 +48,20 @@ def menu_row(rgb: np.ndarray) -> str | None:
 
 
 def screen(rgb: np.ndarray) -> str:
-    """game, talk, main, play, options, join or unknown."""
+    """game, talk, main, play, options, join, summary or unknown."""
     if rgb.shape[:2] != SIZE:
         return "unknown"
     if talking(rgb):
         return "talk"
     # The marks after the ship disappear with damage, so go by the ship itself and the purse.
     ship, purse = _white(rgb[18:34, 18:34]).sum(), _white(rgb[18:66, 596:624]).sum()
-    if ship >= 12 and purse > 85:
+    # A sinking ship makes the picture pulse red, which dims both.
+    if ship >= 12 and purse > 60:
         return "game"
     if purse > 10:  # no menu has one, so it's the game, fading in or out
         return "unknown"
+    if (rgb[176:182, 70:330].min(-1) > 150).mean(1).max() > 0.95:
+        return "summary"  # what the last trip brought in, with a line above the total
     line = _white(rgb[26:29, 0:200]).any(0)
     end = 200 if line.all() else int(line.argmin())
     for name, (low, high) in TITLES.items():
@@ -104,6 +107,9 @@ class WayIn:
             elif local > 5:
                 self.log("choosing a local game")
                 self._tap("green", press("interact"))
+        elif where == "summary":  # Continue. Escape would leave for the menu
+            self._tap("green", press("interact"))
+            self._tap("blue", press("start"))
         elif where == "join" and self._step < len(self.JOINING):
             who, button = self.JOINING[self._step]
             self.log(f"{who}: {button} to join the crew")

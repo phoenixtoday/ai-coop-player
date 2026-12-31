@@ -270,7 +270,8 @@ class Learner:
         self._goal_again = 0.0  # not going back to where we boarded before this time
         self._boarded = False  # in this game
         self._stepped_off = False
-        self._at_sea = 0  # how many looks in a row we've been away from the pier
+        self._played = -math.inf  # when we last saw the game itself
+        self._sailing = False  # since the last ship we lost
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
@@ -374,6 +375,13 @@ class Learner:
             y, x = y + y0, x + x0
         return float(x / width), float(y / height)
 
+    def _playing(self, rgb: np.ndarray) -> bool:
+        """Is this the game itself? A flicker isn't the end of it."""
+        where, now = screen(rgb), self.clock()
+        if where == "game":
+            self._played = now
+        return where == "game" or (where == "unknown" and now < self._played + 0.8)
+
     def walk(self, sailor: Sailor, at: tuple[float, float], close: float) -> bool:
         """Go there, watching where we are. False if something was in the way."""
         start = progress = self.clock()
@@ -381,7 +389,7 @@ class Learner:
         was = tuple(sailor.tracker.scroll)
         while not self.stop():
             frame, now = self.feed.grab(), self.clock()
-            if screen(frame.rgb) != "game":
+            if not self._playing(frame.rgb):
                 sailor.output.release_all()
                 return False
             danger = self._labelled and self._aboard and sailor.held != "cannon"
@@ -918,7 +926,7 @@ class Learner:
                 self._docked = False
                 self.moved_on("we set sail")
             self._deck, self._docked, self._shift = now, docked, shift
-            self._at_sea = 0 if docked else self._at_sea + 1
+            self._sailing = self._sailing or not docked
             if docked and self.clock() > self._dock_noted + 10:
                 self._dock_noted = self.clock()
                 self._note_dock(now, shift)
@@ -991,7 +999,12 @@ class Learner:
                 each.tracker, each.held = None, "empty"
             self._marker = self._maybe = None
             self._talked = True
-            if where == "join":
+            if where == "summary" and self._sailing:
+                self._sailing = False
+                self.log(f"SHIP LOST, {self.clock() - self._game_began:.0f} s into the game")
+                self.lost += 1
+                self.tries.clear()
+            if where in ("join", "summary"):
                 self.new_game()
             self.way_in.step(where)
             return
@@ -1019,15 +1032,7 @@ class Learner:
             for each in self.sailors:
                 each.tracker = None
         if ashore and self._aboard:
-            if self._at_sea > 20:  # the storm washes everyone back to the island
-                self.log(f"SHIP LOST, {self.clock() - self._game_began:.0f} s into the game")
-                self.lost += 1
-                self.tries.clear()
-                self.new_game()
-                self._from_start = False
-            else:
-                self.stepped_off()
-            self._at_sea = 0
+            self.stepped_off()
         self._aboard = not ashore
         if ashore and sailor is not self.sailors[0]:
             return  # the view follows one who walks; two would pull it apart
@@ -1418,7 +1423,7 @@ class Learner:
         hits, before, hit_at, warned = 0, None, 0.0, None
         while not self.stop() and self.clock() < start + 8:
             rgb, now = self.feed.grab().rgb, self.clock()
-            if screen(rgb) != "game" or self._crab(rgb):
+            if not self._playing(rgb) or self._crab(rgb):
                 break
             if warned is None and self._ring(rgb):
                 warned = now
