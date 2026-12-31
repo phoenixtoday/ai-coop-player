@@ -73,6 +73,10 @@ the game first, then run `.venv/bin/coop-player stop --camera`.
 In **Desktop Mode**, start the game inside gamescope so there's a stream to read. In the game's
 launch options in Steam: `gamescope -f -- %command%`
 
+There, give the AI the keyboard with `--output gamescope`. Its keys go only to the game, whichever
+window has focus. The usual virtual controller doesn't reach the game in Desktop Mode: Proton hides
+Xbox controllers and leaves them to Steam, which used its desktop layout instead.
+
 ### No picture, or a black picture
 
 - **"there's no gamescope picture"** while a game runs: something made gamescope stop offering it.
