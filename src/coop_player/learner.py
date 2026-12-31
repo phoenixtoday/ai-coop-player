@@ -275,6 +275,8 @@ class Learner:
         self._sailing = False  # since the last ship we lost
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
+        self._reload_after = -math.inf
+        self._reloading = False  # which is worth more than one more ball put out
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
         self._docked = False  # the ship is off its usual place, so we haven't sailed yet
         self._deck: np.ndarray | None = None  # the picture in which we saw we're on the ship
@@ -394,6 +396,7 @@ class Learner:
                 sailor.output.release_all()
                 return False
             danger = self._labelled and self._aboard and sailor.held != "cannon"
+            danger = danger and not self._reloading
             if danger and (self._crab(frame.rgb) or self._ring(frame.rgb)):
                 sailor.output.release_all()
                 self._broke_off = True
@@ -1073,6 +1076,12 @@ class Learner:
             self.place_cannon(sailor, crab_at or sailor.at)
             return
         target = self._target() if self._labelled else None
+        # One reloads for the other. When it fails, look after the ship for a while.
+        if self._labelled and not target and self.clock() > self._reload_after:
+            if (empty := self._empty_gun()) and sailor.tracker:
+                if not self.reload(sailor, *empty):
+                    self._reload_after = self.clock() + 6
+                return
         if self._labelled and (ring := self._ring()):
             self.parry(ring)
             return
@@ -1442,6 +1451,47 @@ class Learner:
         self.log(f"CANNON: {sailor.name} found no place for it")
         sailor.held = "empty"  # perhaps we don't carry it after all
         return None
+
+    def _empty_gun(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """A cannon without shots and the generator to fill it from, if there's a fight on."""
+        if self._docked or self.clock() > self._foe_seen + 20:
+            return None
+        rgb = self.feed.grab().rgb
+        seen = {kind: [t[1:] for t in self._quick(rgb) if t.kind == kind] for kind in SEEN_BY_CODE}
+        if not seen["cannon"] or not seen["shells"]:
+            return None
+        if any(fools_eyes.loaded(rgb, gun, self._shift) for gun in seen["cannon"]):
+            return None
+        return seen["cannon"][0], seen["shells"][0]
+
+    def reload(self, sailor: Sailor, gun, shells) -> bool:
+        """Fetch shells and load the cannon in one go. A pause between the two loses them."""
+        start, self._reloading = self.clock(), True
+        try:
+            if sailor.held != "empty":
+                self.press(sailor, "drop")
+                sailor.held = "empty"
+
+            def taken() -> bool:  # with full hands there's nothing more to take
+                return not self._label(sailor, "pick_up")
+
+            def filled() -> bool:
+                looks = []
+                for _ in range(5):
+                    looks.append(fools_eyes.loaded(self.feed.grab().rgb, gun, self._shift))
+                    self.sleep(0.06)
+                return sum(looks) >= 3
+
+            took = self._do_there(sailor, shells, "interact", taken)
+            done = took and self._do_there(sailor, gun, "interact", filled)
+        finally:
+            self._reloading = False
+        if self._labelled:
+            self.lessons.learn("reload the cannon", good=int(done), bad=int(not done))
+        what = "loaded it" if done else "couldn't load it" if took else "got no shells"
+        self.log(f"CANNON: {sailor.name} {what}, {self.clock() - start:.1f} s")
+        sailor.held = "empty"
+        return done
 
     def shoot(self, sailor: Sailor, gun, at) -> None:
         """Use a loaded cannon. If it points the wrong way, carry it across first."""
