@@ -560,3 +560,13 @@ def test_sees_a_cannon_on_the_upper_side():
     assert len(stands(deck)["cannon"]) == 1 and not loaded(deck, at)
     deck[109:113, 266:296] = (50, 170, 140)
     assert loaded(deck, at)
+
+
+def test_a_badly_damaged_ship_is_no_menu():
+    rgb = np.full((360, 640, 3), 90, np.uint8)
+    rgb[20:26, 20:30] = 255  # the ship is left of the marks, all of which are gone
+    assert screen(rgb) != "game"
+    rgb[20:60, 600:604] = 255
+    assert screen(rgb) == "game"
+    rgb[20:26, 20:30] = 90
+    assert screen(rgb) == "unknown"

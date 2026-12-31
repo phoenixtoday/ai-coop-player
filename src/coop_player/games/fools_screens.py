@@ -53,9 +53,12 @@ def screen(rgb: np.ndarray) -> str:
         return "unknown"
     if talking(rgb):
         return "talk"
-    ship, purse = _white(rgb[18:34, 18:64]).sum(), _white(rgb[18:66, 596:624]).sum()
-    if ship > 60 and purse > 100:
+    # The marks after the ship disappear with damage, so go by the ship itself and the purse.
+    ship, purse = _white(rgb[18:34, 18:34]).sum(), _white(rgb[18:66, 596:624]).sum()
+    if ship >= 12 and purse > 85:
         return "game"
+    if purse > 10:  # no menu has one, so it's the game, fading in or out
+        return "unknown"
     line = _white(rgb[26:29, 0:200]).any(0)
     end = 200 if line.all() else int(line.argmin())
     for name, (low, high) in TITLES.items():

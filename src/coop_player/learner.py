@@ -270,6 +270,7 @@ class Learner:
         self._goal_again = 0.0  # not going back to where we boarded before this time
         self._boarded = False  # in this game
         self._stepped_off = False
+        self._at_sea = 0  # how many looks in a row we've been away from the pier
         self._foe: tuple[float, float] | None = None  # the crab beside the ship, last we saw it
         self._foe_seen = -math.inf
         self._armed_until = -math.inf  # there's a cannon on a stand, as far as we know
@@ -917,6 +918,7 @@ class Learner:
                 self._docked = False
                 self.moved_on("we set sail")
             self._deck, self._docked, self._shift = now, docked, shift
+            self._at_sea = 0 if docked else self._at_sea + 1
             if docked and self.clock() > self._dock_noted + 10:
                 self._dock_noted = self.clock()
                 self._note_dock(now, shift)
@@ -985,10 +987,6 @@ class Learner:
             self.sleep(0.3)
             return
         if where not in ("game", "talk"):
-            if where == "main" and self.tries:
-                self.log(f"SHIP LOST, {self.clock() - self._game_began:.0f} s into the game")
-                self.lost += 1
-                self.tries.clear()
             for each in self.sailors:
                 each.tracker, each.held = None, "empty"
             self._marker = self._maybe = None
@@ -1021,7 +1019,15 @@ class Learner:
             for each in self.sailors:
                 each.tracker = None
         if ashore and self._aboard:
-            self.stepped_off()
+            if self._at_sea > 20:  # the storm washes everyone back to the island
+                self.log(f"SHIP LOST, {self.clock() - self._game_began:.0f} s into the game")
+                self.lost += 1
+                self.tries.clear()
+                self.new_game()
+                self._from_start = False
+            else:
+                self.stepped_off()
+            self._at_sea = 0
         self._aboard = not ashore
         if ashore and sailor is not self.sailors[0]:
             return  # the view follows one who walks; two would pull it apart
