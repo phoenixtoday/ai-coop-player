@@ -55,8 +55,12 @@ Works, tested on Linux only (Python 3.13):
   whole tutorial once** (December 31, 2026), over several runs of the program in one game: walk to
   the ship (51 to 89 s, no clear trend), sail, mend the hole, beat the crab, place the generator,
   load the cannon, shoot, harpoon the tendril. One finish is not a rate. After it the game saves
-  and puts both in the harbor town, where a cook sells ship upgrades for tendrils. **The AI doesn't
-  know the town.** Next step.
+  and puts both in the harbor town, where a cook sells ship upgrades for tendrils. In its first try
+  there the AI found the ship in 78 s, set sail to the Forgotten Waters and opened the sea map.
+- **The sea map is new and unsolved.** Hexagons to sail to; the bottom of the screen says Space is
+  "Choose destination" and Q is "Back". The wheel's label at sea is "Set Course". In these green
+  waters the deck looks green too, and the sailors often "couldn't get there", so check the color
+  eyes there before anything else.
 - How the crab fight goes: three rounds of hitting it on deck, then it stands off the ship and
   throws glowing balls. The ball lands 3.6 to 3.9 s after its ring shows. A swing held for a second
   and let go **before it lands** sends it back; three hits end the fight. Over all runs up to then,
@@ -96,7 +100,7 @@ camera, but haven't proved it. If the real stream does it too, look at `camera.p
 3. `coop-player press --game ship_of_fools`, as a controller, then as a keyboard. The game has a
    known fault where it ignores a second controller.
 4. Fill in the controls and the deck layout (docs/SHIP_OF_FOOLS.md).
-5. The harbor town: find the way back to the ship and set sail. Then an ordinary battle. Also
+5. The sea map: recognize the screen, pick a hexagon, sail there. Then an ordinary battle. Also
    several fresh games, to see how often it gets through the tutorial.
 6. Record 300 or more screenshots, label them, train a small detector (RF-DETR Nano, Apache-2.0)
    and add it as another kind of eyes. The model then only gives commands.
