@@ -76,6 +76,7 @@ MOST_PICTURES = 3000
 SWINGS = {"quick": (0.08, 0.17), "steady": (0.1, 0.4), "held": (0.6, 0.15)}
 # When to let go of a held swing, in seconds after the ring on the deck appears. Learned as well.
 LET_GO = {"0.7": 0.7, "1.0": 1.0, "1.3": 1.3, "1.6": 1.6, "2.0": 2.0, "2.5": 2.5}
+HEAD = 0.033  # how far the middle of a sailor is below its head
 NO_WAY = "couldn't get there"
 CHANGED = 40  # this many pixels must change and stay changed for a try to count
 
@@ -194,6 +195,7 @@ class Sailor:
         self.since = 0.0  # when we came to that place
         self.look_again = 0.0  # when to try finding ourselves again
         self.walking = False
+        self.glimpse: tuple[float, float] | None = None  # where plain code last saw us on deck
 
     @property
     def tracker(self) -> MoveTracker | None:
@@ -292,6 +294,28 @@ class Learner:
         sailor.tracker = None
         return False
 
+    def _know(self, rgb: np.ndarray) -> None:
+        """On the ship plain code can see who is where, so nobody loses themselves in a scuffle."""
+        if not (self._labelled and self._aboard):
+            return
+        seen = fools_eyes.sailors(rgb, self._shift)
+        for sailor in self.sailors:
+            at = seen.get(sailor.name)
+            if at is None:
+                continue
+            at, before = (at[0], at[1] + HEAD), sailor.glimpse
+            sailor.glimpse = at
+            t = sailor.tracker
+            # Something may look like us for a moment. Twice in a row it's really us.
+            if (before and math.dist(before, at) < 0.06) or (
+                t and math.dist((t.x, t.y), at) < 0.06
+            ):
+                if t is None:
+                    sailor.tracker, sailor.stuck = MoveTracker(*at), 0
+                    sailor.tracker._old = rgb
+                else:
+                    t.x, t.y = at
+
     def _wiggle(self, sailor: Sailor) -> tuple[float, float] | None:
         """Where things move while we push but not while we stand still, scrolling taken out."""
 
@@ -347,6 +371,7 @@ class Learner:
                 self._broke_off = True
                 return False
             sailor.tracker.update(frame.rgb)
+            self._know(frame.rgb)
             height, width = frame.rgb.shape[:2]
             x, y = sailor.at
             moved = [now_at - then for now_at, then in zip(sailor.tracker.scroll, was, strict=True)]
@@ -857,6 +882,8 @@ class Learner:
 
     def choose(self, sailor: Sailor) -> Try:
         wanted = self.wanted()
+        holes = any(t.kind == "hole" for t in self.seen())
+        carried = any(s.held == "plank" for s in self.sailors)
 
         def score(idea: Try) -> float:
             again = sum(
@@ -871,6 +898,11 @@ class Learner:
             # What the marker points at may need something brought to it.
             fetch = idea.command in ("pick_up", "use")
             bring = sailor.held == "empty" and fetch and idea.thing in CARRIED
+            if self._labelled and holes and fetch:  # a leak matters most
+                if idea.thing == "hole" and sailor.held == "plank":
+                    return self.lessons.guess(idea.key) * 0.7**again * 0.5**walls * 6
+                if idea.thing == "plank" and sailor.held == "empty" and not carried:
+                    return self.lessons.guess(idea.key) * 0.7**again * 0.5**walls * 4
             push = (3.0 if sailor.held != "empty" else 1.5) if goal else 2.0 if bring else 1.0
             return self.lessons.guess(idea.key) * 0.5**again * 0.3**walls * push
 
@@ -923,6 +955,13 @@ class Learner:
         self._aboard = not ashore
         if ashore and sailor is not self.sailors[0]:
             return  # the view follows one who walks; two would pull it apart
+        if not ashore:
+            for _ in range(2):
+                self._know(self.feed.grab().rgb)
+                self.sleep(0.06)
+            if sailor.glimpse and sailor.tracker and sailor.stuck >= 2:
+                near = math.dist(sailor.glimpse, (sailor.tracker.x, sailor.tracker.y))
+                sailor.stuck = 1 if near < 0.01 else sailor.stuck  # we do know where we are
         if sailor.tracker is None or sailor.stuck >= 2:
             if not self.find(sailor):
                 self.sleep(0.3)
@@ -1057,6 +1096,10 @@ class Learner:
             swinging = (now - start) % (down + pause) < down
             swings += swinging
             for sailor in self.sailors:
+                if sailor.tracker:
+                    sailor.tracker.update(rgb)
+            self._know(rgb)
+            for sailor in self.sailors:
                 sailor.output.apply(self._toward(sailor, rgb, at, swinging))
             self.sleep(0.04)
         for sailor in self.sailors:
@@ -1111,6 +1154,7 @@ class Learner:
                 seen = now
             for each in ready:
                 each.tracker.update(rgb, still=each is not sailor or there is not None)
+            self._know(rgb)
             x, y = sailor.at
             dx, dy = (ring[0] - x) * 16 / 9, ring[1] - y
             far = math.hypot(dx, dy)
@@ -1158,7 +1202,6 @@ class Learner:
         """One tick of a fight: get beside the crab, press against the railing and swing."""
         if sailor.tracker is None:
             return IDLE
-        sailor.tracker.update(rgb)
         x, y = sailor.at
         side = -1.0 if at[1] < 0.47 else 1.0  # it hangs on the upper or the lower railing
         dx = (at[0] - x) * 16 / 9
@@ -1269,7 +1312,7 @@ class Learner:
             for picture in folder.glob("*.jpg"):
                 picture.unlink()
             folder.rmdir()
-        film, n, last = self.folder / "film", 0, None
+        film, n, last, began = self.folder / "film", 0, None, self.clock()
         while not self.stop() and n < 3000:
             time.sleep(0.11)
             if not self._aboard or self._docked:
@@ -1282,7 +1325,7 @@ class Learner:
                 film.mkdir(parents=True, exist_ok=True)
             if frame.t != last:
                 last, n = frame.t, n + 1
-                name = film / f"{int((frame.t - self._game_began) * 1000):08d}.jpg"
+                name = film / f"{int((frame.t - began) * 1000):08d}.jpg"
                 Image.fromarray(frame.rgb).save(name, quality=80)
 
     def run(self, seconds: float, stop=lambda: False) -> None:

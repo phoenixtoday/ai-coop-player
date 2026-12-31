@@ -12,15 +12,53 @@ SIZE = (360, 640)
 
 
 def crab(rgb: np.ndarray) -> tuple[float, float] | None:
-    """Where the big red crab is, if it has climbed onto the ship."""
+    """Where the body of the big red crab is, if it has climbed onto the ship, bow and stern too."""
     if rgb.shape[:2] != SIZE:
         return None
-    p = rgb[88:258, 232:440].astype(np.int16)
+    left, top, right, bottom = 135, 50, 545, 264
+    p = rgb[top:bottom, left:right].astype(np.int16)
     r, g, b = p[..., 0], p[..., 1], p[..., 2]
-    ys, xs = np.nonzero((r > 60) & (r < 185) & (r - g > 24) & (r - b > 4) & (g < 95))
-    if len(ys) < 25:
+    # Wood has less blue than green in it.
+    red = (r > 60) & (r < 170) & (r - g > 14) & (r - b > 1) & (b >= g - 3) & (g < 118)
+    body = red & (_share(red, 17, 21) > 0.42)
+    ys, xs = np.nonzero(body)
+    if len(ys) < 45:
         return None
-    return float((np.median(xs) + 232) / 640), float((np.median(ys) + 88) / 360)
+    x, y = float(np.median(xs) + left), float(np.median(ys) + top)
+    if not (160 < x < 476 and 64 < y < 228):
+        return None  # it stands in the water, out of reach, and throws things
+    return x / 640, y / 360
+
+
+def sailors(rgb: np.ndarray, shift: tuple[int, int] = (0, 0)) -> dict[str, tuple[float, float]]:
+    """The heads of the two sailors on the ship: the green fish and the pale blue one."""
+    left, top = max(0, 136 + shift[0]), max(0, 78 + shift[1])
+    p = rgb[top : 238 + shift[1], left : 510 + shift[0]].astype(np.int16)
+    if p.shape[0] < 60 or p.shape[1] < 100:
+        return {}
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+
+    def blank(mask: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> None:
+        x0, x1 = (max(0, x + shift[0] - left) for x in (x0, x1))
+        y0, y1 = (max(0, y + shift[1] - top) for y in (y0, y1))
+        mask[y0:y1, x0:x1] = False
+
+    # From behind, the fish is purple.
+    fish = ((g > r + 18) & (g > b + 22) & (g > 125)) | ((r > g + 22) & (b > g + 28) & (r > 85))
+    face = (r > 195) & (r < 238) & (g > 236) & (b > 228) & (g > r + 14)
+    redder, bluer = g - r, b - g  # the water is much less red than hair
+    hair = (redder > 20) & (redder < 48) & (bluer > 10) & (bluer < 34) & (g > 125) & (b < 225)
+    for x, y in STANDS:  # their tops have the color of hair
+        blank(hair, x - 12, y - 22, x + 13, y + 14)
+    for mask in (fish, face, hair):
+        blank(mask, 166, 96, 200, 128)  # Clarity glows
+    out = {}
+    for name, mask, high, least in (("green", fish, 9, 0.5), ("blue", face | hair, 15, 0.42)):
+        share = _share(mask, high, 11)
+        y, x = np.unravel_index(int(share.argmax()), share.shape)
+        if share[y, x] > least:
+            out[name] = (float((x + left) / 640), float((y + top) / 360))
+    return out
 
 
 def health(rgb: np.ndarray) -> int:

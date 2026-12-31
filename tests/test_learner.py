@@ -8,7 +8,7 @@ import numpy as np
 from coop_player.capture import Frame
 from coop_player.explore import MoveTracker
 from coop_player.games.base import Thing
-from coop_player.games.fools_eyes import crab, landing, on_deck
+from coop_player.games.fools_eyes import crab, landing, on_deck, sailors
 from coop_player.games.fools_labels import labels
 from coop_player.games.fools_screens import WayIn, screen, talking
 from coop_player.learner import Learner, Lessons, Try, settled_change
@@ -54,8 +54,8 @@ class Deck:
 
 
 # A deck with some texture, since scrolling is measured from it.
-BOARDS = np.random.default_rng(2).integers(100, 140, (45, 80, 3), np.uint8)
-BOARDS = BOARDS.repeat(8, 0).repeat(8, 1)
+BOARDS = np.random.default_rng(2).integers(100, 140, (45, 80, 1), np.uint8)
+BOARDS = BOARDS.repeat(8, 0).repeat(8, 1).repeat(3, 2)
 PLATES = [Thing("plate", 0.2, 0.3), Thing("plate", 0.308, 0.3)]
 
 
@@ -378,3 +378,35 @@ def test_learns_when_to_let_go(tmp_path):
     good, bad = counts["let go after 1.3 s"]
     assert good > 10 and bad == 0
     assert max(counts, key=lambda k: counts[k][0]) == "let go after 1.3 s"
+
+
+def test_sees_both_sailors_on_the_ship_without_moving(tmp_path):
+    deck = np.full((360, 640, 3), (203, 188, 184), np.uint8)
+    assert sailors(deck) == {}
+    deck[150:166, 300:318] = (150, 205, 140)  # the green fish
+    deck[150:172, 380:394] = (222, 254, 254)  # the pale blue one
+    seen = sailors(deck)
+    assert abs(seen["green"][0] * 640 - 309) < 5 and abs(seen["blue"][0] * 640 - 387) < 5
+    deck[150:166, 300:318] = (130, 80, 145)  # the fish from behind
+    assert abs(sailors(deck)["green"][0] * 640 - 309) < 5
+
+    learner = make(tmp_path, Deck())
+    learner._labelled = learner._aboard = True
+    me = learner.sailors[0]
+    learner._know(deck)
+    assert me.tracker is None, "one glimpse isn't enough"
+    learner._know(deck)
+    assert abs(me.at[0] * 640 - 387) < 5
+
+
+def test_sees_the_crab_at_the_bow_too():
+    ship = np.full((360, 640, 3), (120, 180, 193), np.uint8)
+    assert crab(ship) is None
+    ship[100:125, 440:480] = (150, 108, 118)
+    x, y = crab(ship)
+    assert abs(x * 640 - 460) < 6 and abs(y * 360 - 112) < 6
+    ship[100:125, 440:480] = (120, 180, 193)
+    ship[232:256, 470:510] = (150, 108, 118)  # in the water, where nobody can reach it
+    assert crab(ship) is None
+    ship[100:125, 440:480] = (150, 118, 100)  # a plank
+    assert crab(ship) is None
